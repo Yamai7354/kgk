@@ -2,24 +2,28 @@
 
 ## Current position
 
-The working repository began from the public `Yamai7354/kgk` release at commit `918cdfd` and is now continued on `codex/kgk-namespaced-memory`. KGK 1.1 adds durable namespace registration, a supported namespace capability, namespace-scoped HTTP and CLI access, and a persistent SQLite composition.
+KGK 1.1 supplies durable namespace registration, namespace-scoped application capabilities and a persistent SQLite composition. The local baseline is `7f19f2c` (the namespace-memory merge). AUD-01 adds mutation integrity and reconstruction repairs in the current working tree; these repairs are not yet a published release.
 
 ## Intended versus current composition
 
-The intended composition is one durable KGK runtime serving explicitly scoped project or agent capabilities. That composition is now implemented in KGK itself. Existing consumer projects have not yet been migrated to the new scoped capability, so shared infrastructure adoption remains separate project-owned work.
+The built-in persistent composition now commits knowledge history and graph projection changes in one SQLite transaction and reconstructs reinforced confidence through a shared replay/historical reducer. Namespace, lineage, alias and recorded conflict indexes restore from history on reopen. Calling projects retain domain admission and authentication authority.
+
+Consumer migration is owned by APE/MAP and other applications. AUD-04 now supplies transaction-aware Observer notifications and real persistent rollback/observation-failure tests through an optional decorator-composition extension. Returning from event `append` inside a mutation does not itself establish commit. A full live agent/observation composition remains separate work.
 
 ## Current focus
 
-Review and publish the KGK 1.1 change, then let each consumer adopt it through its own boundary work rather than changing other repositories from inside KGK.
+Verify and hand off AUD-01, preserving the existing capability API for consumer work. See [Mutation integrity and recovery](INTEGRITY_AND_RECOVERY.md) for guarantees, compatibility and explicit limits.
 
 ## Recent learning
 
-The public repository already contained the namespace model and did not need to be replaced or recloned. The missing work was composition and enforcement. “Namespace-partitioned” now describes the kernel accurately; authenticated multi-tenant deployment remains a host responsibility.
+A database filename shared by independent stores did not create a transaction. Replay also omitted reinforcement, and its implicit live-store replacement could disconnect a persistent kernel. Both behaviors are repaired. Test execution now selects this source checkout rather than an installed kernel copy.
 
 ## Evidence and uncertainty
 
-- GitHub and the local checkout both identify `918cdfd` as the sole public release commit.
-- Namespace registration is recorded in the event ledger and restored with persistent SQLite state.
-- The repository suite passes, including restart persistence, sibling isolation, inherited global reads, read-only namespaces, API enforcement, and cross-namespace identity protection.
-- Low-level stores and administrative kernel surfaces remain available for implementation and recovery work; application-facing access is through `KnowledgeGraphKernel.scope(...)`.
-- Authentication remains deliberately outside KGK; the host must bind identities to namespace capabilities.
+- Existing audit reproduction: durable statement without ASSERT after injected failure; replay confidence 0.75 becoming 0.5.
+- Final source-root verification: **80 tests passed**, including **19 integrity/recovery cases** covering ledger/projection rollback, batches, namespace rollback, mixed history, restart, target migration and abrupt process exit. Ruff passed before the final verification; formatting was applied to changed Python files.
+- Source/ontology registry definitions remain host configuration. Legacy events missing full metadata cannot retroactively supply it.
+- Custom/decorated stores and separate databases need explicit transaction composition. Projection migration alone is not migration of the canonical database.
+- Previously inconsistent user databases are not modified or automatically reconciled by this repair. All tests use disposable knowledge.
+- Authentication and assignment of capabilities remain host responsibilities. Remote publication and current consumer deployment status were not checked in this ticket.
+- Cleanup of the disposable AUD-01 test directories under `.tmp/` was attempted but rejected by automatic approval review as blocked by policy; generated test files remain. No live knowledge was used.

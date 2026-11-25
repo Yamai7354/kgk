@@ -13,6 +13,7 @@ from embeddings import EmbeddingStore, InMemoryEmbeddingStore
 from entities import EntityService
 from epistemic import AuthorityResolver, Perspective, compute_effective_confidence
 from events import EventStore, EventType, InMemoryEventStore, KnowledgeEvent
+from events.projection import apply_graph_event
 from graph import GraphStore, InMemoryGraphStore
 from ingestion import IngestionPipeline, IngestionResult
 from models import Entity, Relation, Statement, StatementCreate, StatementStatus
@@ -28,6 +29,7 @@ from retrieval import (
     RetrievalResult,
     SubgraphFormatter,
 )
+from storage.atomic import AtomicMutation, atomic_mutation
 from temporal import TemporalEngine
 
 
@@ -49,9 +51,7 @@ class KnowledgeGraphKernel:
         self.consolidation = ConsolidationService(self.store, self.events)
         self.entities = EntityService(self.store, self.consolidation, self.events)
         self.retraction = RetractionService(self.store, self.provenance, self.events)
-        self.conflicts = ConflictManager(
-            self.store, self.retraction, self.events, resolver=self.epistemic
-        )
+        self.conflicts = ConflictManager(self.store, self.retraction, self.events, resolver=self.epistemic)
         self.conflict_detector = ConflictDetector(self.store, self.ontology, self.events)
         self.ingestion = IngestionPipeline(
             self.store,
@@ -65,18 +65,71 @@ class KnowledgeGraphKernel:
         self.path_finder = PathFinder(self.store, self.retrieve)
         self.formatter = SubgraphFormatter()
         self.document_pipeline = DocumentPipeline(self)
+        self.provenance.restore(self.events.all_events())
+        self._bind_atomic_mutations()
+
+    def _bind_atomic_mutations(self) -> None:
+        graph_connection = getattr(self.store, "_conn", None)
+        transaction_store = getattr(self.events, "transaction_store", self.events)
+        event_connection = getattr(transaction_store, "_conn", None)
+        connection = graph_connection or event_connection
+        if graph_connection is not None and event_connection is not None and graph_connection is not event_connection:
+            # Preserve the old explicitly constructed same-file composition too.
+            from pathlib import Path
+
+            graph_path = getattr(self.store, "db_path", ":memory:")
+            event_path = getattr(transaction_store, "db_path", ":memory:")
+            if graph_path != ":memory:" and Path(graph_path).resolve() == Path(event_path).resolve():
+                event_connection.close()
+                transaction_store._conn = graph_connection
+            else:
+                # Projection-only migrations may select an independent backend.
+                # This is not the supported single-database durable composition.
+                connection = None
+
+        participants = [
+            (self.namespaces, ("_namespaces",)),
+            (self.provenance, ("_events",)),
+            (self.entities, ("_aliases",)),
+            (self.conflicts, ("_conflicts",)),
+        ]
+        if isinstance(self.store, InMemoryGraphStore):
+            participants.append((self.store, ("_entities", "_relations", "_statements")))
+        if isinstance(transaction_store, InMemoryEventStore):
+            participants.append((transaction_store, ("_events", "_by_id")))
+        self._atomic = AtomicMutation(connection, participants)
+        for service in (
+            self.ingestion,
+            self.retraction,
+            self.consolidation,
+            self.entities,
+            self.conflicts,
+            self.conflict_detector,
+            self.document_pipeline,
+        ):
+            service._atomic = self._atomic
+        bind_boundary = getattr(self.events, "bind_mutation_boundary", None)
+        if callable(bind_boundary):
+            bind_boundary(self._atomic)
 
     @classmethod
     def persistent(cls, db_path: str) -> "KnowledgeGraphKernel":
         """Open one durable SQLite composition for events and graph projections."""
         from storage.sqlite import SqliteEventStore, SqliteGraphStore
 
-        return cls(store=SqliteGraphStore(db_path), events=SqliteEventStore(db_path))
+        store = SqliteGraphStore(db_path)
+        try:
+            kernel = cls(store=store, events=SqliteEventStore(db_path, connection=store._conn))
+            kernel._owned_stores = (kernel.store, kernel.events)
+            return kernel
+        except BaseException:
+            store.close()
+            raise
 
     def close(self) -> None:
         """Close storage resources owned by this kernel when supported."""
         closed: set[int] = set()
-        for resource in (self.store, self.events):
+        for resource in (*getattr(self, "_owned_stores", ()), self.store, self.events):
             if id(resource) in closed:
                 continue
             close = getattr(resource, "close", None)
@@ -88,6 +141,7 @@ class KnowledgeGraphKernel:
         for event in self.events.events_by_type(EventType.NAMESPACE_REGISTER):
             self.namespaces.register(Namespace.model_validate(event.payload))
 
+    @atomic_mutation
     def register_namespace(self, namespace: Namespace, *, actor: str = "system") -> Namespace:
         """Register a namespace and preserve the registration in the event ledger."""
         existing = self.namespaces.get(namespace.id)
@@ -108,30 +162,18 @@ class KnowledgeGraphKernel:
         """Issue a namespace-bound capability for supported application access."""
         return NamespaceScope(self, namespace=namespace, actor=actor)
 
-    def ingest(
-        self, payload: StatementCreate, strict_schema: bool | None = None
-    ) -> IngestionResult:
+    @atomic_mutation
+    def ingest(self, payload: StatementCreate, strict_schema: bool | None = None) -> IngestionResult:
         self.namespaces.require(payload.namespace)
         if not self.namespaces.is_writable(payload.namespace):
             raise NamespaceAccessError(f"Namespace is read-only: {payload.namespace}")
         existing_components = (
-            self.store.get_entity(payload.subject.id)
-            if isinstance(payload.subject, Entity)
-            else None,
-            self.store.get_relation(payload.relation.id)
-            if isinstance(payload.relation, Relation)
-            else None,
-            self.store.get_entity(payload.object.id)
-            if isinstance(payload.object, Entity)
-            else None,
+            self.store.get_entity(payload.subject.id) if isinstance(payload.subject, Entity) else None,
+            self.store.get_relation(payload.relation.id) if isinstance(payload.relation, Relation) else None,
+            self.store.get_entity(payload.object.id) if isinstance(payload.object, Entity) else None,
         )
-        if any(
-            component is not None and component.namespace != payload.namespace
-            for component in existing_components
-        ):
-            raise NamespaceAccessError(
-                "Existing statement components cannot be reused across namespace boundaries"
-            )
+        if any(component is not None and component.namespace != payload.namespace for component in existing_components):
+            raise NamespaceAccessError("Existing statement components cannot be reused across namespace boundaries")
         result = self.ingestion.ingest(payload, strict_schema=strict_schema)
         # Automatic conflict detection for functional relations
         detected = self.conflict_detector.check_statement_conflicts(result.statement)
@@ -143,6 +185,7 @@ class KnowledgeGraphKernel:
         """Extracts and ingests structured statements from raw documents."""
         return self.document_pipeline.ingest_document(document, extractor)
 
+    @atomic_mutation
     def ingest_batch(self, statement_creates: list[StatementCreate]) -> list[IngestionResult]:
         """Ingests a batch of statements atomically with event emission."""
         return self.document_pipeline.ingest_batch(statement_creates)
@@ -241,9 +284,7 @@ class KnowledgeGraphKernel:
         as_of: datetime | None = None,
     ) -> float:
         """Computes time-decayed confidence for dynamic facts."""
-        return compute_effective_confidence(
-            statement, half_life_seconds=half_life_seconds, as_of=as_of
-        )
+        return compute_effective_confidence(statement, half_life_seconds=half_life_seconds, as_of=as_of)
 
     def as_of(
         self,
@@ -258,9 +299,7 @@ class KnowledgeGraphKernel:
         else:
             all_stmts = self.store.all_statements(status=StatementStatus.ACTIVE)
             if namespaces is not None:
-                allowed = set(
-                    [namespaces] if isinstance(namespaces, str) else namespaces
-                )
+                allowed = set([namespaces] if isinstance(namespaces, str) else namespaces)
                 all_stmts = [statement for statement in all_stmts if statement.namespace in allowed]
             results = [self.retrieve._hydrate(s) for s in all_stmts]
 
@@ -285,8 +324,7 @@ class KnowledgeGraphKernel:
             else [
                 self.retrieve._hydrate(s)
                 for s in self.store.all_statements(status=StatementStatus.ACTIVE)
-                if namespaces is None
-                or s.namespace in set([namespaces] if isinstance(namespaces, str) else namespaces)
+                if namespaces is None or s.namespace in set([namespaces] if isinstance(namespaces, str) else namespaces)
             ]
         )
         return [r for r in results if r.statement.epistemic_status in perspective.accepted_statuses]
@@ -304,13 +342,9 @@ class KnowledgeGraphKernel:
         resolved_scopes = self.namespaces.resolve_read_scope(namespaces) if namespaces else None
 
         if subject_id:
-            return self.retrieve.by_subject(
-                subject_id, include_retracted=include_retracted, namespaces=resolved_scopes
-            )
+            return self.retrieve.by_subject(subject_id, include_retracted=include_retracted, namespaces=resolved_scopes)
         if object_id:
-            return self.retrieve.by_object(
-                object_id, include_retracted=include_retracted, namespaces=resolved_scopes
-            )
+            return self.retrieve.by_object(object_id, include_retracted=include_retracted, namespaces=resolved_scopes)
         if relation_id:
             return self.retrieve.by_relation(
                 relation_id, include_retracted=include_retracted, namespaces=resolved_scopes
@@ -319,74 +353,19 @@ class KnowledgeGraphKernel:
 
     def migrate_to(self, target_store: GraphStore) -> GraphStore:
         """Migrates current graph projections into a target storage backend via deterministic event replay."""
-        for event in self.events.all_events():
-            if event.event_type == EventType.ENTITY_CREATE:
-                entity = Entity.model_validate(event.payload)
-                target_store.add_entity(entity)
-            elif event.event_type == EventType.RELATION_CREATE:
-                relation = Relation.model_validate(event.payload)
-                target_store.add_relation(relation)
-            elif event.event_type == EventType.ASSERT:
-                statement = Statement.model_validate(event.payload)
-                target_store.add_statement(statement)
-            elif event.event_type == EventType.RETRACT:
-                target_id = event.target_id or event.payload.get("statement_id")
-                if target_id:
-                    stmt = target_store.get_statement(target_id)
-                    if stmt:
-                        target_store.update_statement(
-                            stmt.model_copy(
-                                update={
-                                    "status": StatementStatus.RETRACTED,
-                                    "retraction_reason": event.reason,
-                                    "retracted_at": event.timestamp,
-                                }
-                            )
-                        )
-            elif event.event_type == EventType.SUPERSEDE:
-                old_id = event.target_id or event.payload.get("old_statement_id")
-                new_id = event.payload.get("new_statement_id")
-                if old_id:
-                    stmt = target_store.get_statement(old_id)
-                    if stmt:
-                        target_store.update_statement(
-                            stmt.model_copy(
-                                update={
-                                    "status": StatementStatus.SUPERSEDED,
-                                    "superseded_by": new_id,
-                                    "retraction_reason": event.reason,
-                                }
-                            )
-                        )
-            elif event.event_type == EventType.ENTITY_MERGE:
-                canonical_id = event.target_id or event.payload.get("canonical_id")
-                merged_ids = event.payload.get("merged_ids", [])
-                for dup_id in merged_ids:
-                    dup = target_store.get_entity(dup_id)
-                    if dup:
-                        target_store.update_entity(
-                            dup.model_copy(
-                                update={"merged_into": canonical_id, "updated_at": event.timestamp}
-                            )
-                        )
-                    # Rewire active statements
-                    for stmt in target_store.all_statements(status=StatementStatus.ACTIVE):
-                        updates = {}
-                        if stmt.subject_id == dup_id:
-                            updates["subject_id"] = canonical_id
-                        if stmt.object_id == dup_id:
-                            updates["object_id"] = canonical_id
-                        if updates:
-                            target_store.update_statement(stmt.model_copy(update=updates))
+        participants = []
+        if isinstance(target_store, InMemoryGraphStore):
+            participants.append((target_store, ("_entities", "_relations", "_statements")))
+        with AtomicMutation(getattr(target_store, "_conn", None), participants)():
+            for event in self.events.all_events():
+                apply_graph_event(target_store, event)
 
         self.store = target_store
         self.retrieve = RetrievalEngine(self.store)
         self.retraction = RetractionService(self.store, self.provenance, self.events)
         self.consolidation = ConsolidationService(self.store, self.events)
         self.entities = EntityService(self.store, self.consolidation, self.events)
-        self.conflicts = ConflictManager(
-            self.store, self.retraction, self.events, resolver=self.epistemic
-        )
+        self.conflicts = ConflictManager(self.store, self.retraction, self.events, resolver=self.epistemic)
         self.conflict_detector = ConflictDetector(self.store, self.ontology, self.events)
         self.ingestion = IngestionPipeline(
             self.store,
@@ -399,9 +378,12 @@ class KnowledgeGraphKernel:
         self.path_finder = PathFinder(self.store, self.retrieve)
         self.formatter = SubgraphFormatter()
         self.document_pipeline = DocumentPipeline(self)
+        self._bind_atomic_mutations()
         return target_store
 
     def replay(self) -> InMemoryGraphStore:
-        """Reconstructs the current GraphStore projection by replaying authoritative event history."""
+        """Reconstruct history without replacing this kernel's live storage composition."""
         reconstructed = InMemoryGraphStore()
-        return self.migrate_to(reconstructed)  # type: ignore
+        for event in self.events.all_events():
+            apply_graph_event(reconstructed, event)
+        return reconstructed

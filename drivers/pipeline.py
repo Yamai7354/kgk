@@ -4,6 +4,7 @@ from drivers.extractors import Extractor
 from drivers.models import Document
 from ingestion.pipeline import IngestionResult
 from models.statement import StatementCreate
+from storage.atomic import atomic_mutation
 
 if TYPE_CHECKING:
     from kernel import KnowledgeGraphKernel
@@ -19,6 +20,7 @@ class DocumentPipeline:
         statements = extractor.extract(document)
         return self.ingest_batch(statements)
 
+    @atomic_mutation
     def ingest_batch(self, statement_creates: list[StatementCreate]) -> list[IngestionResult]:
         results: list[IngestionResult] = []
         for stmt_create in statement_creates:

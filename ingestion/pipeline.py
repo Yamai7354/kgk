@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from events.models import EventType, KnowledgeEvent
@@ -9,6 +10,7 @@ from models.relation import Relation, RelationCreate
 from models.statement import Statement, StatementCreate, StatementStatus
 from ontology.registry import RelationRegistry
 from provenance.tracker import ProvenanceTracker
+from storage.atomic import atomic_mutation
 
 if TYPE_CHECKING:
     from entities.service import EntityService
@@ -43,15 +45,10 @@ class IngestionPipeline:
         self._ontology = ontology or RelationRegistry()
         self.strict_schema = strict_schema
 
-    def ingest(
-        self, payload: StatementCreate, strict_schema: bool | None = None
-    ) -> IngestionResult:
-        subject, subject_created = self._resolve_entity(
-            payload.subject, namespace=payload.namespace
-        )
-        relation, relation_created = self._resolve_relation(
-            payload.relation, namespace=payload.namespace
-        )
+    @atomic_mutation
+    def ingest(self, payload: StatementCreate, strict_schema: bool | None = None) -> IngestionResult:
+        subject, subject_created = self._resolve_entity(payload.subject, namespace=payload.namespace)
+        relation, relation_created = self._resolve_relation(payload.relation, namespace=payload.namespace)
         obj, object_created = self._resolve_entity(payload.object, namespace=payload.namespace)
 
         # Validate against Relation Ontology
@@ -63,15 +60,11 @@ class IngestionPipeline:
             strict=is_strict,
         )
 
-        created_entities = [
-            e for e, created in [(subject, subject_created), (obj, object_created)] if created
-        ]
+        created_entities = [e for e, created in [(subject, subject_created), (obj, object_created)] if created]
         created_relations = [relation] if relation_created else []
 
         # Deduplication & Confidence Reinforcement Check
-        existing_stmts = self._store.statements_for_subject(
-            subject.id, status=StatementStatus.ACTIVE
-        )
+        existing_stmts = self._store.statements_for_subject(subject.id, status=StatementStatus.ACTIVE)
         for existing in existing_stmts:
             if (
                 existing.relation_id == relation.id
@@ -81,28 +74,22 @@ class IngestionPipeline:
                 and existing.valid_until == payload.valid_until
             ):
                 # Reinforce confidence via Bayesian fusion
-                c1 = (
-                    existing.provenance.confidence
-                    if existing.provenance.confidence is not None
-                    else 0.8
-                )
-                c2 = (
-                    payload.provenance.confidence
-                    if payload.provenance.confidence is not None
-                    else 0.8
-                )
+                c1 = existing.provenance.confidence if existing.provenance.confidence is not None else 0.8
+                c2 = payload.provenance.confidence if payload.provenance.confidence is not None else 0.8
                 reinforced_c = round(1.0 - (1.0 - c1) * (1.0 - c2), 4)
 
                 new_prov = existing.provenance.model_copy(update={"confidence": reinforced_c})
                 reinforced_stmt = existing.model_copy(update={"provenance": new_prov})
                 self._store.update_statement(reinforced_stmt)
 
-                self._provenance.record_ingestion(existing.id, payload.provenance)
+                recorded_at = datetime.now(timezone.utc)
+                self._provenance.record_ingestion(existing.id, payload.provenance, timestamp=recorded_at)
 
                 if self._events is not None:
                     self._events.append(
                         KnowledgeEvent(
                             event_type=EventType.PROVENANCE_ATTACH,
+                            timestamp=recorded_at,
                             target_id=existing.id,
                             namespace=payload.namespace,
                             actor="ingestion-pipeline",
@@ -110,6 +97,7 @@ class IngestionPipeline:
                                 "source": payload.provenance.source,
                                 "source_id": payload.provenance.source_id,
                                 "reinforced_confidence": reinforced_c,
+                                "provenance": payload.provenance.model_dump(mode="json"),
                             },
                         )
                     )
@@ -137,10 +125,12 @@ class IngestionPipeline:
         self._store.add_statement(statement)
 
         # Emit authoritative ASSERT event
+        recorded_at = datetime.now(timezone.utc)
         if self._events is not None:
             self._events.append(
                 KnowledgeEvent(
                     event_type=EventType.ASSERT,
+                    timestamp=recorded_at,
                     target_id=statement.id,
                     namespace=payload.namespace,
                     actor="ingestion-pipeline",
@@ -148,7 +138,7 @@ class IngestionPipeline:
                 )
             )
 
-        self._provenance.record_ingestion(statement.id, payload.provenance)
+        self._provenance.record_ingestion(statement.id, payload.provenance, timestamp=recorded_at)
 
         return IngestionResult(
             statement=statement,
@@ -159,9 +149,7 @@ class IngestionPipeline:
             created_relations=created_relations,
         )
 
-    def _resolve_entity(
-        self, value: Entity | EntityCreate, namespace: str = "global"
-    ) -> tuple[Entity, bool]:
+    def _resolve_entity(self, value: Entity | EntityCreate, namespace: str = "global") -> tuple[Entity, bool]:
         if isinstance(value, Entity):
             existing = self._store.get_entity(value.id)
             if existing is not None:
@@ -202,9 +190,7 @@ class IngestionPipeline:
             )
         return entity, True
 
-    def _resolve_relation(
-        self, value: Relation | RelationCreate, namespace: str = "global"
-    ) -> tuple[Relation, bool]:
+    def _resolve_relation(self, value: Relation | RelationCreate, namespace: str = "global") -> tuple[Relation, bool]:
         if isinstance(value, Relation):
             existing = self._store.get_relation(value.id)
             if existing is not None:

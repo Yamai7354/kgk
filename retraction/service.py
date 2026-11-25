@@ -7,6 +7,7 @@ from graph.store import GraphStore
 from models.statement import Statement, StatementStatus
 from provenance.models import ProvenanceRecord
 from provenance.tracker import ProvenanceTracker
+from storage.atomic import atomic_mutation
 
 
 def _utcnow() -> datetime:
@@ -32,6 +33,7 @@ class RetractionService:
         self._provenance = provenance
         self._events = events
 
+    @atomic_mutation
     def retract(
         self,
         statement_id: str,
@@ -48,32 +50,39 @@ class RetractionService:
             raise ValueError(f"Statement {statement_id} is already {statement.status.value}")
         event_namespace = namespace or statement.namespace
         if event_namespace != statement.namespace:
-            raise PermissionError(
-                f"Cannot retract statement in {statement.namespace!r} through {event_namespace!r}"
-            )
+            raise PermissionError(f"Cannot retract statement in {statement.namespace!r} through {event_namespace!r}")
 
+        changed_at = _utcnow()
         # 1. Authoritative Event
         if self._events is not None:
             self._events.append(
                 KnowledgeEvent(
+                    timestamp=changed_at,
                     event_type=EventType.RETRACT,
                     target_id=statement_id,
                     namespace=event_namespace,
                     actor=actor,
                     reason=reason,
-                    payload={"statement_id": statement_id},
+                    payload={
+                        "statement_id": statement_id,
+                        "provenance": {
+                            "source": source,
+                            "observed_at": changed_at.isoformat(),
+                            "metadata": {"retraction_reason": reason},
+                        },
+                    },
                 )
             )
 
         # 2. Provenance audit
-        audit = ProvenanceRecord(source=source, metadata={"retraction_reason": reason})
-        self._provenance.record_retraction(statement_id, audit, reason)
+        audit = ProvenanceRecord(source=source, observed_at=changed_at, metadata={"retraction_reason": reason})
+        self._provenance.record_retraction(statement_id, audit, reason, timestamp=changed_at)
 
         # 3. Projected View Update
         updated = statement.model_copy(
             update={
                 "status": StatementStatus.RETRACTED,
-                "retracted_at": _utcnow(),
+                "retracted_at": changed_at,
                 "retraction_reason": reason,
             }
         )
@@ -81,6 +90,7 @@ class RetractionService:
 
         return RetractionResult(statement=updated, reason=reason)
 
+    @atomic_mutation
     def supersede(
         self,
         old_statement_id: str,
@@ -98,10 +108,12 @@ class RetractionService:
         if event_namespace != old.namespace or new_statement.namespace != old.namespace:
             raise PermissionError("Supersession cannot cross namespace boundaries")
 
+        changed_at = _utcnow()
         # 1. Authoritative Event
         if self._events is not None:
             self._events.append(
                 KnowledgeEvent(
+                    timestamp=changed_at,
                     event_type=EventType.SUPERSEDE,
                     target_id=old_statement_id,
                     namespace=event_namespace,
@@ -110,13 +122,18 @@ class RetractionService:
                     payload={
                         "old_statement_id": old_statement_id,
                         "new_statement_id": new_statement.id,
+                        "provenance": {
+                            "source": source,
+                            "observed_at": changed_at.isoformat(),
+                            "metadata": {"supersede_reason": reason},
+                        },
                     },
                 )
             )
 
         # 2. Provenance audit
-        audit = ProvenanceRecord(source=source, metadata={"supersede_reason": reason})
-        self._provenance.record_superseded(old_statement_id, audit, reason)
+        audit = ProvenanceRecord(source=source, observed_at=changed_at, metadata={"supersede_reason": reason})
+        self._provenance.record_superseded(old_statement_id, audit, reason, timestamp=changed_at)
 
         # 3. Projected View Update
         updated_old = old.model_copy(

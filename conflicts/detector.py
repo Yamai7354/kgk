@@ -4,6 +4,7 @@ from events.store import EventStore
 from graph.store import GraphStore
 from models.statement import Statement, StatementStatus
 from ontology.registry import RelationRegistry
+from storage.atomic import atomic_mutation
 from temporal.models import TimeInterval
 
 
@@ -20,6 +21,7 @@ class ConflictDetector:
         self._ontology = ontology
         self._events = events
 
+    @atomic_mutation
     def check_statement_conflicts(self, statement: Statement) -> list[Conflict]:
         """Checks if a newly asserted statement introduces a conflict with existing active statements."""
         rel = self._store.get_relation(statement.relation_id)
@@ -32,9 +34,7 @@ class ConflictDetector:
 
         # Find all active statements for the same subject and relation (matching label)
         active_stmts = []
-        for s in self._store.statements_for_subject(
-            statement.subject_id, status=StatementStatus.ACTIVE
-        ):
+        for s in self._store.statements_for_subject(statement.subject_id, status=StatementStatus.ACTIVE):
             if s.namespace != statement.namespace:
                 continue
             s_rel = self._store.get_relation(s.relation_id)

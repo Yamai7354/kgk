@@ -4,6 +4,7 @@ from events.models import EventType, KnowledgeEvent
 from events.store import EventStore
 from graph.store import GraphStore
 from models.entity import Entity
+from storage.atomic import atomic_mutation
 
 
 class EntityService:
@@ -19,7 +20,18 @@ class EntityService:
         self._consolidation = consolidation
         self._events = events
         self._aliases: list[EntityAlias] = []
+        if events is not None:
+            self._aliases = [
+                EntityAlias(
+                    alias=event.payload["alias"],
+                    canonical_id=event.payload["canonical_id"],
+                    namespace=event.namespace,
+                    source=event.payload.get("source", "manual"),
+                )
+                for event in events.events_by_type(EventType.ENTITY_ALIAS)
+            ]
 
+    @atomic_mutation
     def alias(
         self,
         entity_id: str,
@@ -48,7 +60,7 @@ class EntityService:
                     target_id=entity_id,
                     namespace=namespace,
                     actor=actor,
-                    payload={"alias": alias_label, "canonical_id": entity.id},
+                    payload={"alias": alias_label.strip(), "canonical_id": entity.id, "source": source},
                 )
             )
 
@@ -72,9 +84,7 @@ class EntityService:
             actor=actor,
         )
 
-    def resolve(
-        self, identifier: str, *, namespace: str | None = None
-    ) -> EntityResolutionResult | None:
+    def resolve(self, identifier: str, *, namespace: str | None = None) -> EntityResolutionResult | None:
         """Resolves an ID, alias, or label to a canonical active Entity."""
         # 1. Exact ID check
         entity = self._store.get_entity(identifier)
@@ -90,9 +100,7 @@ class EntityService:
             if a.alias.strip().lower() == normalized:
                 if namespace is None or a.namespace == namespace or a.namespace == "global":
                     canonical = self._resolve_merge_chain(a.canonical_id)
-                    return EntityResolutionResult(
-                        entity=canonical, match_type="alias", confidence=a.confidence
-                    )
+                    return EntityResolutionResult(entity=canonical, match_type="alias", confidence=a.confidence)
 
         # 3. Normalized label match
         for e in self._store.all_entities():
@@ -102,9 +110,7 @@ class EntityService:
 
         return None
 
-    def candidates(
-        self, label: str, *, entity_type: str | None = None, namespace: str | None = None
-    ) -> list[Entity]:
+    def candidates(self, label: str, *, entity_type: str | None = None, namespace: str | None = None) -> list[Entity]:
         """Find candidate entities matching by label or alias."""
         normalized = label.strip().lower()
         matches: list[Entity] = []
@@ -135,6 +141,7 @@ class EntityService:
 
         return matches
 
+    @atomic_mutation
     def merge(
         self,
         canonical_id: str,
@@ -154,14 +161,10 @@ class EntityService:
             while curr:
                 e = self._store.get_entity(curr)
                 if e and e.merged_into == dup_id:
-                    raise ValueError(
-                        f"Cycle detected: {canonical_id} was already merged into {dup_id}"
-                    )
+                    raise ValueError(f"Cycle detected: {canonical_id} was already merged into {dup_id}")
                 curr = e.merged_into if e else None
 
-        return self._consolidation.merge_entities(
-            canonical_id, valid_dups, actor=actor, namespace=namespace
-        )
+        return self._consolidation.merge_entities(canonical_id, valid_dups, actor=actor, namespace=namespace)
 
     def _resolve_merge_chain(self, entity_id: str) -> Entity:
         visited = {entity_id}

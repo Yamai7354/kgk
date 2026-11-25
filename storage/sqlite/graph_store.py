@@ -5,27 +5,28 @@ from datetime import datetime
 from models.entity import Entity
 from models.relation import Relation
 from models.statement import Statement, StatementStatus
+from storage.atomic import sqlite_write
 from storage.sqlite.schema import INIT_SCHEMA_SQL
 
 
 class SqliteGraphStore:
     """Persistent SQLite-backed implementation of the GraphStore protocol."""
 
-    def __init__(self, db_path: str = ":memory:") -> None:
+    def __init__(self, db_path: str = ":memory:", *, connection: sqlite3.Connection | None = None) -> None:
         self.db_path = db_path
-        self._conn = sqlite3.connect(db_path, check_same_thread=False)
+        self._conn = connection if connection is not None else sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_db()
 
     def _init_db(self) -> None:
-        with self._conn:
+        with sqlite_write(self._conn):
             self._conn.executescript(INIT_SCHEMA_SQL)
 
     def close(self) -> None:
         self._conn.close()
 
     def add_entity(self, entity: Entity) -> Entity:
-        with self._conn:
+        with sqlite_write(self._conn):
             self._conn.execute(
                 """
                 INSERT INTO entities (id, label, type, namespace, properties_json, merged_into, created_at, updated_at)
@@ -52,7 +53,7 @@ class SqliteGraphStore:
         return self._row_to_entity(row)
 
     def update_entity(self, entity: Entity) -> Entity:
-        with self._conn:
+        with sqlite_write(self._conn):
             cursor = self._conn.execute(
                 """
                 UPDATE entities
@@ -74,7 +75,7 @@ class SqliteGraphStore:
         return entity
 
     def add_relation(self, relation: Relation) -> Relation:
-        with self._conn:
+        with sqlite_write(self._conn):
             self._conn.execute(
                 """
                 INSERT INTO relations (id, label, type, inverse_label, namespace, created_at)
@@ -99,7 +100,7 @@ class SqliteGraphStore:
         return self._row_to_relation(row)
 
     def add_statement(self, statement: Statement) -> Statement:
-        with self._conn:
+        with sqlite_write(self._conn):
             self._conn.execute(
                 """
                 INSERT INTO statements (
@@ -136,7 +137,7 @@ class SqliteGraphStore:
         return self._row_to_statement(row)
 
     def update_statement(self, statement: Statement) -> Statement:
-        with self._conn:
+        with sqlite_write(self._conn):
             cursor = self._conn.execute(
                 """
                 UPDATE statements
@@ -174,9 +175,7 @@ class SqliteGraphStore:
                 (subject_id, status.value),
             )
         else:
-            cursor = self._conn.execute(
-                "SELECT * FROM statements WHERE subject_id = ?", (subject_id,)
-            )
+            cursor = self._conn.execute("SELECT * FROM statements WHERE subject_id = ?", (subject_id,))
         return [self._row_to_statement(r) for r in cursor.fetchall()]
 
     def statements_for_object(
@@ -188,9 +187,7 @@ class SqliteGraphStore:
                 (object_id, status.value),
             )
         else:
-            cursor = self._conn.execute(
-                "SELECT * FROM statements WHERE object_id = ?", (object_id,)
-            )
+            cursor = self._conn.execute("SELECT * FROM statements WHERE object_id = ?", (object_id,))
         return [self._row_to_statement(r) for r in cursor.fetchall()]
 
     def statements_by_relation(
@@ -202,9 +199,7 @@ class SqliteGraphStore:
                 (relation_id, status.value),
             )
         else:
-            cursor = self._conn.execute(
-                "SELECT * FROM statements WHERE relation_id = ?", (relation_id,)
-            )
+            cursor = self._conn.execute("SELECT * FROM statements WHERE relation_id = ?", (relation_id,))
         return [self._row_to_statement(r) for r in cursor.fetchall()]
 
     def all_entities(self) -> list[Entity]:
@@ -217,9 +212,7 @@ class SqliteGraphStore:
 
     def all_statements(self, *, status: StatementStatus | None = None) -> list[Statement]:
         if status is not None:
-            cursor = self._conn.execute(
-                "SELECT * FROM statements WHERE status = ?", (status.value,)
-            )
+            cursor = self._conn.execute("SELECT * FROM statements WHERE status = ?", (status.value,))
         else:
             cursor = self._conn.execute("SELECT * FROM statements")
         return [self._row_to_statement(r) for r in cursor.fetchall()]
@@ -259,9 +252,7 @@ class SqliteGraphStore:
             properties=json.loads(row["properties_json"]),
             status=StatementStatus(row["status"]),
             created_at=datetime.fromisoformat(row["created_at"]),
-            retracted_at=datetime.fromisoformat(row["retracted_at"])
-            if row["retracted_at"]
-            else None,
+            retracted_at=datetime.fromisoformat(row["retracted_at"]) if row["retracted_at"] else None,
             retraction_reason=row["retraction_reason"],
             superseded_by=row["superseded_by"],
             valid_from=datetime.fromisoformat(row["valid_from"]) if row["valid_from"] else None,

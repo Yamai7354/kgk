@@ -8,6 +8,7 @@ from events.models import EventType, KnowledgeEvent
 from events.store import EventStore
 from graph.store import GraphStore
 from retraction.service import RetractionService
+from storage.atomic import atomic_mutation
 
 if TYPE_CHECKING:
     pass
@@ -28,6 +29,11 @@ class ConflictManager:
         self._events = events
         self._resolver = resolver or AuthorityResolver()
         self._conflicts: dict[str, Conflict] = {}
+        if events is not None:
+            for event in events.all_events():
+                if event.event_type in (EventType.CONFLICT_DETECTED, EventType.CONFLICT_RESOLVED):
+                    conflict = Conflict.model_validate(event.payload)
+                    self._conflicts[conflict.id] = conflict
 
     def add_conflict(self, conflict: Conflict) -> Conflict:
         self._conflicts[conflict.id] = conflict
@@ -41,6 +47,7 @@ class ConflictManager:
             return list(self._conflicts.values())
         return [c for c in self._conflicts.values() if c.status == status]
 
+    @atomic_mutation
     def resolve_by_authority(
         self,
         conflict_id: str,

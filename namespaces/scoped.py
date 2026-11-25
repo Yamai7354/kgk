@@ -69,7 +69,10 @@ class NamespaceScope:
         return self.kernel.ingest_document(document, extractor)
 
     def ingest_batch(self, statements: list[StatementCreate]) -> list[IngestionResult]:
-        return [self.ingest(statement) for statement in statements]
+        self._require_write()
+        for statement in statements:
+            self._require_owned_namespace(statement.namespace)
+        return self.kernel.ingest_batch(statements)
 
     def get_statement(self, statement_id: str) -> RetrievalResult | None:
         result = self.kernel.retrieve.get_statement(statement_id)

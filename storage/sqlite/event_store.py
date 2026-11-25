@@ -3,27 +3,28 @@ import sqlite3
 from datetime import datetime
 
 from events.models import EventType, KnowledgeEvent
+from storage.atomic import sqlite_write
 from storage.sqlite.schema import INIT_SCHEMA_SQL
 
 
 class SqliteEventStore:
     """Persistent SQLite-backed implementation of the append-only EventStore protocol."""
 
-    def __init__(self, db_path: str = ":memory:") -> None:
+    def __init__(self, db_path: str = ":memory:", *, connection: sqlite3.Connection | None = None) -> None:
         self.db_path = db_path
-        self._conn = sqlite3.connect(db_path, check_same_thread=False)
+        self._conn = connection if connection is not None else sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_db()
 
     def _init_db(self) -> None:
-        with self._conn:
+        with sqlite_write(self._conn):
             self._conn.executescript(INIT_SCHEMA_SQL)
 
     def close(self) -> None:
         self._conn.close()
 
     def append(self, event: KnowledgeEvent) -> KnowledgeEvent:
-        with self._conn:
+        with sqlite_write(self._conn):
             self._conn.execute(
                 """
                 INSERT INTO events (
@@ -53,33 +54,29 @@ class SqliteEventStore:
         return self._row_to_event(row)
 
     def events_for_target(self, target_id: str) -> list[KnowledgeEvent]:
-        cursor = self._conn.execute(
-            "SELECT * FROM events WHERE target_id = ? ORDER BY timestamp ASC", (target_id,)
-        )
+        cursor = self._conn.execute("SELECT * FROM events WHERE target_id = ? ORDER BY rowid ASC", (target_id,))
         return [self._row_to_event(r) for r in cursor.fetchall()]
 
     def events_by_type(self, event_type: EventType) -> list[KnowledgeEvent]:
         cursor = self._conn.execute(
-            "SELECT * FROM events WHERE event_type = ? ORDER BY timestamp ASC",
+            "SELECT * FROM events WHERE event_type = ? ORDER BY rowid ASC",
             (event_type.value,),
         )
         return [self._row_to_event(r) for r in cursor.fetchall()]
 
     def events_for_namespace(self, namespace: str) -> list[KnowledgeEvent]:
-        cursor = self._conn.execute(
-            "SELECT * FROM events WHERE namespace = ? ORDER BY timestamp ASC", (namespace,)
-        )
+        cursor = self._conn.execute("SELECT * FROM events WHERE namespace = ? ORDER BY rowid ASC", (namespace,))
         return [self._row_to_event(r) for r in cursor.fetchall()]
 
     def events_since(self, timestamp: datetime) -> list[KnowledgeEvent]:
         cursor = self._conn.execute(
-            "SELECT * FROM events WHERE timestamp >= ? ORDER BY timestamp ASC",
+            "SELECT * FROM events WHERE timestamp >= ? ORDER BY rowid ASC",
             (timestamp.isoformat(),),
         )
         return [self._row_to_event(r) for r in cursor.fetchall()]
 
     def all_events(self) -> list[KnowledgeEvent]:
-        cursor = self._conn.execute("SELECT * FROM events ORDER BY timestamp ASC")
+        cursor = self._conn.execute("SELECT * FROM events ORDER BY rowid ASC")
         return [self._row_to_event(r) for r in cursor.fetchall()]
 
     def _row_to_event(self, row: sqlite3.Row) -> KnowledgeEvent:

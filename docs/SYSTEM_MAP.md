@@ -22,9 +22,9 @@ KGK turns admitted statements into durable, provenance-bearing knowledge and mak
 1. The host authenticates or otherwise identifies its caller.
 2. The host selects a registered namespace capability for that caller.
 3. The application decides which knowledge may be admitted and supplies provenance.
-4. KGK validates the namespace boundary, appends knowledge events, and updates its projection.
+4. KGK validates the namespace boundary and commits knowledge events and graph changes in one mutation transaction in the built-in persistent SQLite composition.
 5. Retrieval expands only the selected namespace’s permitted parent scope.
-6. On restart, the namespace registry and knowledge projection reopen from the same durable SQLite composition.
+6. On restart, the namespace registry, lineage, aliases and recorded conflicts restore from history, and the graph projection reopens from the same durable SQLite composition. Host ontology/source definitions remain configuration.
 
 ## State and authority
 
@@ -36,4 +36,4 @@ Applications supply domain admission policy and a validated namespace selection.
 
 ## Intended and current topology
 
-The target is a durable local KGK composition shared through scoped capabilities. The published baseline has the individual storage and namespace pieces but currently connects them as optional filters around an in-memory default. Current implementation work is closing that gap.
+The built-in persistent composition now connects durable namespace capabilities, history and graph writes through one SQLite transaction boundary. The default constructor remains in-memory. AUD-04 verifies the updated transaction-aware Observer decorator with persistent KGK; the full agent/observation journey remains separate integration work. See [Mutation integrity and recovery](INTEGRITY_AND_RECOVERY.md) for supported composition and migration limits.
