@@ -2,7 +2,7 @@
 
 Benchmarks candidate embedding models on 50 representative retrieval queries
 against Ruoxi's seed and transcript memory pool. Computes Top-1, Top-5 accuracy
-and average query latency.
+and average query latency for a single isolated model run.
 """
 
 from __future__ import annotations
@@ -32,9 +32,9 @@ async def embed_batch(client: httpx.AsyncClient, base_url: str, model_id: str, t
         json={"model": model_id, "input": texts},
         timeout=60.0,
     )
-    resp.raise_for_status()
+    if resp.status_code != 200:
+        raise RuntimeError(f"Embeddings API error ({resp.status_code}): {resp.text}")
     data = resp.json()["data"]
-    # Sort by index to preserve order
     data.sort(key=lambda x: x["index"])
     return [item["embedding"] for item in data]
 
@@ -46,23 +46,23 @@ async def evaluate_model(
     cases: list[dict],
 ) -> dict:
     async with httpx.AsyncClient() as client:
-        # Check model availability
+        # Check model availability and get dimension
         try:
             test_vec = await embed_batch(client, base_url, model_id, ["test"])
             dim = len(test_vec[0])
         except Exception as exc:
             return {"model": model_id, "status": "FAILED", "error": str(exc)}
 
-        # 1. Embed pool
+        print(f"Embedding pool of {len(pool)} memories with '{model_id}' (dim={dim})...")
         pool_texts = [item["text"] for item in pool]
         pool_vecs = await embed_batch(client, base_url, model_id, pool_texts)
 
-        # 2. Evaluate queries
+        print(f"Running {len(cases)} query test cases...")
         top1_hits = 0
         top5_hits = 0
         latencies = []
 
-        for case in cases:
+        for idx, case in enumerate(cases):
             q_text = case["query"]
             target_id = case["target_id"]
 
@@ -70,7 +70,7 @@ async def evaluate_model(
             q_vec = (await embed_batch(client, base_url, model_id, [q_text]))[0]
             latencies.append(time.perf_counter() - t0)
 
-            # Rank pool items by cosine similarity
+            # Cosine similarity ranking
             scores = []
             for item, p_vec in zip(pool, pool_vecs):
                 sim = cosine_similarity(q_vec, p_vec)
@@ -99,6 +99,7 @@ async def evaluate_model(
 async def main():
     parser = argparse.ArgumentParser(description="KGK Embedder Benchmark (Task K0)")
     parser.add_argument("--url", default="http://100.125.58.22:12345/v1", help="LM Studio base URL")
+    parser.add_argument("--model", default="text-embedding-embeddinggemma-300m", help="Embedding model identifier")
     args = parser.parse_args()
 
     eval_dir = Path(__file__).resolve().parent / "embedder_eval"
@@ -116,33 +117,20 @@ async def main():
         cases = [json.loads(line) for line in f if line.strip()]
 
     print(f"Loaded {len(pool)} memory items and {len(cases)} evaluation queries.")
-    print(f"Evaluating candidate embedders on {args.url}...\n")
+    print(f"Evaluating model '{args.model}' on {args.url}...\n")
 
-    candidates = [
-        "text-embedding-mxbai-embed-large-v1",
-        "text-embedding-bge-large-en-v1.5",
-    ]
-
-    results = []
-    for model_id in candidates:
-        print(f"Benchmarking '{model_id}'...")
-        res = await evaluate_model(args.url, model_id, pool, cases)
-        results.append(res)
-        if res["status"] == "OK":
-            print(f"  -> Top-1: {res['top1_pct']:.1f}% | Top-5: {res['top5_pct']:.1f}% | Latency: {res['avg_latency_ms']:.1f}ms")
-        else:
-            print(f"  -> Failed: {res.get('error')}")
+    res = await evaluate_model(args.url, args.model, pool, cases)
 
     print("\n" + "=" * 80)
     print("EMBEDDER EVALUATION RESULTS (Task K0)")
     print("=" * 80)
     print(f"{'Model':<38} | {'Dim':<5} | {'Top-1':<8} | {'Top-5':<8} | {'Latency (ms)':<12} | Status")
     print("-" * 80)
-    for r in results:
-        if r["status"] == "OK":
-            print(f"{r['model']:<38} | {r['dim']:<5} | {r['top1_pct']:>5.1f}%  | {r['top5_pct']:>5.1f}%  | {r['avg_latency_ms']:>10.1f}ms | OK")
-        else:
-            print(f"{r['model']:<38} | {'-':<5} | {'-':<8} | {'-':<8} | {'-':<12} | FAILED ({r.get('error', '')[:20]})")
+    if res["status"] == "OK":
+        print(f"{res['model']:<38} | {res['dim']:<5} | {res['top1_pct']:>5.1f}%  | {res['top5_pct']:>5.1f}%  | {res['avg_latency_ms']:>10.1f}ms | OK")
+        print(f"Detail: Top-1 = {res['top1_count']}, Top-5 = {res['top5_count']}")
+    else:
+        print(f"{res['model']:<38} | {'-':<5} | {'-':<8} | {'-':<8} | {'-':<12} | FAILED ({res.get('error')})")
     print("=" * 80)
 
 
