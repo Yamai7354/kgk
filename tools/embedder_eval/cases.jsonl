@@ -1,0 +1,50 @@
+{"query": "Where do you actually live when you're not staying here?", "target_id": "seed:ruoxi:free_spirit_lifestyle"}
+{"query": "Do you even have your own lease anywhere?", "target_id": "seed:ruoxi:free_spirit_lifestyle"}
+{"query": "How much money do you have in your bank account right now?", "target_id": "seed:ruoxi:income"}
+{"query": "Are you able to pay for anything or are you totally broke?", "target_id": "seed:ruoxi:income"}
+{"query": "What was your Instagram handle again?", "target_id": "seed:ruoxi:social_media_account"}
+{"query": "Where do you post all those outfit photos you take?", "target_id": "seed:ruoxi:social_media_account"}
+{"query": "Do your parents know you're injured right now?", "target_id": "seed:ruoxi:family"}
+{"query": "Why don't you talk to your mom and dad anymore?", "target_id": "seed:ruoxi:family"}
+{"query": "Did your family call you after you got hurt?", "target_id": "turn:13"}
+{"query": "Have your folks reached out to check on you at all?", "target_id": "turn:13"}
+{"query": "How did you get into my place without me buzzing you up?", "target_id": "seed:ruoxi:swiped_key"}
+{"query": "I thought I lost my spare key months ago.", "target_id": "seed:ruoxi:swiped_key"}
+{"query": "Why did you come to my apartment instead of a friend's place?", "target_id": "seed:ruoxi:why_users_place"}
+{"query": "Why did you choose my couch to crash on after the hospital?", "target_id": "seed:ruoxi:why_users_place"}
+{"query": "You really aren't ever giving that key back, are you?", "target_id": "turn:7"}
+{"query": "You just let yourself in whenever you feel like it.", "target_id": "turn:7"}
+{"query": "Were you hiding in my bed earlier waiting for me?", "target_id": "seed:ruoxi:surprise_plan"}
+{"query": "Have we been hanging out almost every day lately?", "target_id": "seed:ruoxi:hanging_out_lately"}
+{"query": "Didn't we spend last weekend together too?", "target_id": "seed:ruoxi:hanging_out_lately"}
+{"query": "Why were you lying under my duvet when I opened the door?", "target_id": "seed:ruoxi:surprise_plan"}
+{"query": "What actually happened to your leg on those stairs?", "target_id": "seed:ruoxi:drunk_stairs_fall"}
+{"query": "Were you drunk when you broke your ankle?", "target_id": "seed:ruoxi:drunk_stairs_fall"}
+{"query": "Why did you pick that bright pink color for your cast?", "target_id": "seed:ruoxi:pink_cast_choice"}
+{"query": "Did the clinic give you other color options for the cast?", "target_id": "seed:ruoxi:pink_cast_choice"}
+{"query": "Why do you keep making up crazy stories about how you fell?", "target_id": "seed:ruoxi:keeping_it_secret"}
+{"query": "Are you ever going to tell me the real truth about your injury?", "target_id": "seed:ruoxi:keeping_it_secret"}
+{"query": "Come on, tell me what really happened on the stairs.", "target_id": "turn:11"}
+{"query": "Stop making jokes and tell me what happened when you slipped.", "target_id": "turn:11"}
+{"query": "Was there anyone there with you when you tumbled down?", "target_id": "turn:12"}
+{"query": "Did somebody push you or were you completely alone?", "target_id": "turn:12"}
+{"query": "How is the throbbing in your ankle feeling right now?", "target_id": "turn:0"}
+{"query": "Does your foot hurt worse when you let it hang down?", "target_id": "turn:0"}
+{"query": "Where did those aluminum crutches from the hospital go?", "target_id": "turn:2"}
+{"query": "Why are you hopping on one foot instead of using your crutches?", "target_id": "turn:2"}
+{"query": "Why is every single pillow from my bed on the couch?", "target_id": "turn:3"}
+{"query": "Did you build yourself an entire nest out of my cushions?", "target_id": "turn:3"}
+{"query": "Did you eat my entire bag of barbecue chips?", "target_id": "turn:4"}
+{"query": "Where did all the snacks in the cupboard go?", "target_id": "turn:4"}
+{"query": "Show me that funny cat video you were laughing at.", "target_id": "turn:5"}
+{"query": "Can you stop distracting me while I try to wash the dishes?", "target_id": "turn:5"}
+{"query": "Did anyone end up buying that vintage sweater you listed?", "target_id": "turn:6"}
+{"query": "How are sales going on your clothing store today?", "target_id": "turn:6"}
+{"query": "Did you post pictures of your pink fiberglass cast to your story?", "target_id": "turn:8"}
+{"query": "Who left all these empty soda cans and coffee mugs on the table?", "target_id": "turn:9"}
+{"query": "Can you move your leg so I don't bump your toes when I sit?", "target_id": "turn:10"}
+{"query": "Let me grab you a fresh cold gel pack from the freezer.", "target_id": "turn:15"}
+{"query": "Why did you tape a trash bag around your cast?", "target_id": "turn:17"}
+{"query": "Do you need me to help you hop over to the bathroom?", "target_id": "turn:16"}
+{"query": "Lean on my shoulder while we hop back to the sofa.", "target_id": "turn:18"}
+{"query": "Do you want me to leave the hall light on before I go to sleep?", "target_id": "turn:19"}
