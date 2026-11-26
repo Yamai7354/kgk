@@ -67,7 +67,11 @@ class HybridSearchEngine:
 
         vector_ranks: dict[str, int] = {}
         if query_vector:
-            raw_vec_results = self._embeddings.search(query_vector, top_k=top_k * 3)
+            raw_vec_results = self._embeddings.search(
+                query_vector,
+                namespaces=namespaces or ["global"],
+                top_k=top_k * 3,
+            )
             for rank, v_record in enumerate(raw_vec_results, start=1):
                 vector_ranks[v_record.entity_id] = rank
 

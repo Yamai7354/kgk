@@ -319,7 +319,7 @@ def create_app(
 
     @app.post("/entities/search")
     def search_entities(body: SearchRequest, scope: Scoped) -> list[dict[str, Any]]:
-        results = kgk.embeddings.search(body.vector, top_k=body.top_k)
+        results = kgk.embeddings.search(body.vector, namespaces=scope.read_namespaces, top_k=body.top_k)
         hydrated = []
         for r in results:
             entity = kgk.store.get_entity(r.entity_id)

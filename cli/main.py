@@ -116,6 +116,30 @@ def handle_replay(args: argparse.Namespace, kgk: KnowledgeGraphKernel) -> int:
     return 0
 
 
+def handle_rebuild(args: argparse.Namespace, kgk: KnowledgeGraphKernel) -> int:
+    from projection.cursor import SqliteCursorTracker
+    from projection.projector import Projector
+
+    cursor_tracker = None
+    if getattr(kgk.events, "_conn", None):
+        cursor_tracker = SqliteCursorTracker(connection=kgk.events._conn)
+
+    projector = getattr(kgk, "projector", None)
+    if projector is None:
+        projector = Projector(
+            event_store=kgk.events,
+            graph_store=kgk.store,
+            embedding_store=kgk.embeddings,
+            cursor_tracker=cursor_tracker,
+        )
+
+    results = projector.rebuild(target=args.target)
+    print(f"[OK] Rebuild Completed for target: {args.target}")
+    for target_name, count in results.items():
+        print(f"     Target '{target_name}': {count} events projected")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="kgk",
@@ -186,6 +210,15 @@ def main(argv: list[str] | None = None) -> int:
     # Replay
     subparsers.add_parser("replay", help="Replay event log to rebuild graph store")
 
+    # Rebuild
+    p_rebuild = subparsers.add_parser("rebuild", help="Wipe target and replay events from event zero")
+    p_rebuild.add_argument(
+        "--target",
+        choices=["neo4j", "qdrant", "all", "graph", "embeddings"],
+        default="all",
+        help="Target store to rebuild",
+    )
+
     parsed = parser.parse_args(argv)
     if not parsed.command:
         parser.print_help()
@@ -205,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
             return handle_format(parsed, kgk)
         elif parsed.command == "replay":
             return handle_replay(parsed, kgk)
+        elif parsed.command == "rebuild":
+            return handle_rebuild(parsed, kgk)
         elif parsed.command == "namespace":
             return handle_namespace_register(parsed, kgk)
 

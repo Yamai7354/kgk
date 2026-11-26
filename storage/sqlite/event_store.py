@@ -79,6 +79,10 @@ class SqliteEventStore:
         cursor = self._conn.execute("SELECT * FROM events ORDER BY rowid ASC")
         return [self._row_to_event(r) for r in cursor.fetchall()]
 
+    def events_after_rowid(self, rowid: int) -> list[tuple[int, KnowledgeEvent]]:
+        cursor = self._conn.execute("SELECT rowid, * FROM events WHERE rowid > ? ORDER BY rowid ASC", (rowid,))
+        return [(r["rowid"], self._row_to_event(r)) for r in cursor.fetchall()]
+
     def _row_to_event(self, row: sqlite3.Row) -> KnowledgeEvent:
         return KnowledgeEvent(
             event_id=row["event_id"],

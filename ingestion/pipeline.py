@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from events.models import EventType, KnowledgeEvent
 from events.store import EventStore
@@ -37,6 +37,7 @@ class IngestionPipeline:
         entity_service: "EntityService | None" = None,
         ontology: RelationRegistry | None = None,
         strict_schema: bool = False,
+        namespaces: Any | None = None,
     ) -> None:
         self._store = store
         self._provenance = provenance
@@ -44,6 +45,7 @@ class IngestionPipeline:
         self._entity_service = entity_service
         self._ontology = ontology or RelationRegistry()
         self.strict_schema = strict_schema
+        self._namespaces = namespaces
 
     @atomic_mutation
     def ingest(self, payload: StatementCreate, strict_schema: bool | None = None) -> IngestionResult:
@@ -153,7 +155,8 @@ class IngestionPipeline:
         if isinstance(value, Entity):
             existing = self._store.get_entity(value.id)
             if existing is not None:
-                if existing.namespace != namespace:
+                allowed_scope = set(self._namespaces.resolve_read_scope(namespace)) if self._namespaces else {namespace}
+                if existing.namespace not in allowed_scope:
                     raise PermissionError("Entity cannot be reused across namespace boundaries")
                 return existing, False
 
@@ -194,7 +197,8 @@ class IngestionPipeline:
         if isinstance(value, Relation):
             existing = self._store.get_relation(value.id)
             if existing is not None:
-                if existing.namespace != namespace:
+                allowed_scope = set(self._namespaces.resolve_read_scope(namespace)) if self._namespaces else {namespace}
+                if existing.namespace not in allowed_scope:
                     raise PermissionError("Relation cannot be reused across namespace boundaries")
                 return existing, False
 

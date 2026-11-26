@@ -1,5 +1,5 @@
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 
 @dataclass
@@ -7,6 +7,13 @@ class EmbeddingRecord:
     entity_id: str
     vector: list[float]
     model: str = "default"
+    namespace: str = "global"
+    character_id: str | None = None
+    kind: str | None = None
+    source: str | None = None
+    statement_id: str | None = None
+    created_at: str | None = None
+    payload: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -24,7 +31,13 @@ class EmbeddingStore(Protocol):
 
     def delete(self, entity_id: str) -> bool: ...
 
-    def search(self, query_vector: list[float], *, top_k: int = 10) -> list[SimilarityResult]: ...
+    def search(
+        self,
+        query_vector: list[float],
+        *,
+        namespaces: str | list[str],
+        top_k: int = 10,
+    ) -> list[SimilarityResult]: ...
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -54,10 +67,18 @@ class InMemoryEmbeddingStore:
     def delete(self, entity_id: str) -> bool:
         return self._records.pop(entity_id, None) is not None
 
-    def search(self, query_vector: list[float], *, top_k: int = 10) -> list[SimilarityResult]:
+    def search(
+        self,
+        query_vector: list[float],
+        *,
+        namespaces: str | list[str],
+        top_k: int = 10,
+    ) -> list[SimilarityResult]:
+        allowed = {namespaces} if isinstance(namespaces, str) else set(namespaces)
         scored = [
             SimilarityResult(entity_id=eid, score=_cosine_similarity(query_vector, rec.vector))
             for eid, rec in self._records.items()
+            if rec.namespace in allowed
         ]
         scored.sort(key=lambda r: r.score, reverse=True)
         return scored[:top_k]

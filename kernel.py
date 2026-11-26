@@ -41,6 +41,10 @@ class KnowledgeGraphKernel:
     store: GraphStore = field(default_factory=InMemoryGraphStore)
     provenance: ProvenanceTracker = field(default_factory=ProvenanceTracker)
     embeddings: EmbeddingStore = field(default_factory=InMemoryEmbeddingStore)
+    auto_conflict_resolution: bool = True
+    enable_consolidation: bool = True
+    enable_confidence_decay: bool = True
+    projector: Any = None
 
     def __post_init__(self) -> None:
         self.namespaces = NamespaceManager()
@@ -59,6 +63,7 @@ class KnowledgeGraphKernel:
             self.events,
             entity_service=self.entities,
             ontology=self.ontology,
+            namespaces=self.namespaces,
         )
         self.retrieve = RetrievalEngine(self.store)
         self.hybrid_search = HybridSearchEngine(self.store, self.embeddings)
@@ -126,6 +131,42 @@ class KnowledgeGraphKernel:
             store.close()
             raise
 
+    @classmethod
+    def character_runtime(
+        cls,
+        db_path: str,
+        graph_store: GraphStore,
+        embedding_store: EmbeddingStore,
+        projector: Any = None,
+    ) -> "KnowledgeGraphKernel":
+        """Lean composition for the character runtime: SQLite event store plus projection targets.
+
+        Conflict auto-resolution, consolidation and confidence decay stay in the code
+        but are switched off in this composition by configuration.
+        """
+        from provenance.tracker import ProvenanceTracker
+        from storage.sqlite import SqliteEventStore
+
+        events = SqliteEventStore(db_path)
+        provenance = ProvenanceTracker(enforce_sources=True)
+        kernel = cls(
+            events=events,
+            store=graph_store,
+            provenance=provenance,
+            embeddings=embedding_store,
+            auto_conflict_resolution=False,
+            enable_consolidation=False,
+            enable_confidence_decay=False,
+            projector=projector,
+        )
+        kernel._owned_stores = (kernel.events,)
+        return kernel
+
+    def catch_up(self, targets: list[str] | None = None) -> None:
+        """Catch up any pending projections before recall."""
+        if self.projector is not None and hasattr(self.projector, "catch_up"):
+            self.projector.catch_up(targets=targets)
+
     def close(self) -> None:
         """Close storage resources owned by this kernel when supported."""
         closed: set[int] = set()
@@ -164,6 +205,7 @@ class KnowledgeGraphKernel:
 
     @atomic_mutation
     def ingest(self, payload: StatementCreate, strict_schema: bool | None = None) -> IngestionResult:
+        self.provenance.validate_source(payload.provenance.source)
         self.namespaces.require(payload.namespace)
         if not self.namespaces.is_writable(payload.namespace):
             raise NamespaceAccessError(f"Namespace is read-only: {payload.namespace}")
@@ -172,13 +214,15 @@ class KnowledgeGraphKernel:
             self.store.get_relation(payload.relation.id) if isinstance(payload.relation, Relation) else None,
             self.store.get_entity(payload.object.id) if isinstance(payload.object, Entity) else None,
         )
-        if any(component is not None and component.namespace != payload.namespace for component in existing_components):
+        allowed_scope = set(self.namespaces.resolve_read_scope(payload.namespace))
+        if any(component is not None and component.namespace not in allowed_scope for component in existing_components):
             raise NamespaceAccessError("Existing statement components cannot be reused across namespace boundaries")
         result = self.ingestion.ingest(payload, strict_schema=strict_schema)
         # Automatic conflict detection for functional relations
-        detected = self.conflict_detector.check_statement_conflicts(result.statement)
-        for c in detected:
-            self.conflicts.add_conflict(c)
+        if self.auto_conflict_resolution:
+            detected = self.conflict_detector.check_statement_conflicts(result.statement)
+            for c in detected:
+                self.conflicts.add_conflict(c)
         return result
 
     def ingest_document(self, document: Document, extractor: Extractor) -> list[IngestionResult]:
@@ -199,6 +243,8 @@ class KnowledgeGraphKernel:
         return self.retraction.supersede(old_statement_id, new_statement, reason, **kwargs)
 
     def merge_entities(self, canonical_id: str, duplicate_ids: list[str], **kwargs):
+        if not self.enable_consolidation:
+            raise RuntimeError("Entity consolidation is disabled in this kernel composition")
         return self.entities.merge(canonical_id, duplicate_ids, **kwargs)
 
     def resolve_supersession(self, statement_id: str) -> list[str]:
@@ -284,6 +330,8 @@ class KnowledgeGraphKernel:
         as_of: datetime | None = None,
     ) -> float:
         """Computes time-decayed confidence for dynamic facts."""
+        if not self.enable_confidence_decay:
+            return statement.provenance.confidence if statement.provenance.confidence is not None else 1.0
         return compute_effective_confidence(statement, half_life_seconds=half_life_seconds, as_of=as_of)
 
     def as_of(
@@ -373,6 +421,7 @@ class KnowledgeGraphKernel:
             self.events,
             entity_service=self.entities,
             ontology=self.ontology,
+            namespaces=self.namespaces,
         )
         self.hybrid_search = HybridSearchEngine(self.store, self.embeddings)
         self.path_finder = PathFinder(self.store, self.retrieve)

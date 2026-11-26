@@ -26,6 +26,12 @@ dev = [
     "httpx==0.28.1",
     "ruff==0.9.9",
 ]
+neo4j = [
+    "neo4j>=5.26.0",
+]
+qdrant = [
+    "qdrant-client>=1.13.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = [
@@ -49,6 +55,7 @@ packages = [
     "storage",
     "clients",
     "cli",
+    "projection",
 ]
 
 [tool.hatch.build.targets.wheel.force-include]
@@ -60,6 +67,9 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: marks tests requiring running external/Docker services (Neo4j, Qdrant)",
+]
 
 [tool.ruff]
 line-length = 120

@@ -1,14 +1,31 @@
 from datetime import datetime, timezone
 
-from provenance.models import ProvenanceEvent, ProvenanceRecord, Source
+from provenance.models import ProvenanceConfig, ProvenanceEvent, ProvenanceRecord, Source
 
 
 class ProvenanceTracker:
     """Provenance tracking with source registry and immutable lineage logging."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        config: ProvenanceConfig | None = None,
+        *,
+        enforce_sources: bool = False,
+    ) -> None:
+        self.config = config or ProvenanceConfig()
+        self.enforce_sources = enforce_sources
         self._events: list[ProvenanceEvent] = []
         self._sources: dict[str, Source] = {}
+        for source_id, authority in self.config.authorities.items():
+            self.register_source(Source(id=source_id, authority=authority))
+
+    def validate_source(self, source: str) -> None:
+        if self.enforce_sources:
+            valid_sources = set(self.config.authorities.keys())
+            if source not in valid_sources:
+                raise ValueError(
+                    f"Unknown provenance source: '{source}'. Valid sources are: {sorted(valid_sources)}"
+                )
 
     def register_source(self, source: Source) -> Source:
         self._sources[source.id] = source
@@ -20,6 +37,9 @@ class ProvenanceTracker:
     def record_ingestion(
         self, statement_id: str, record: ProvenanceRecord, *, timestamp: datetime | None = None
     ) -> ProvenanceEvent:
+        self.validate_source(record.source)
+        if record.authority is None and record.source in self.config.authorities:
+            record = record.model_copy(update={"authority": self.config.authorities[record.source]})
         event = ProvenanceEvent(
             statement_id=statement_id,
             event_type="ingested",
@@ -32,6 +52,9 @@ class ProvenanceTracker:
     def record_retraction(
         self, statement_id: str, record: ProvenanceRecord, reason: str, *, timestamp: datetime | None = None
     ) -> ProvenanceEvent:
+        self.validate_source(record.source)
+        if record.authority is None and record.source in self.config.authorities:
+            record = record.model_copy(update={"authority": self.config.authorities[record.source]})
         event = ProvenanceEvent(
             statement_id=statement_id,
             event_type="retracted",
@@ -44,6 +67,9 @@ class ProvenanceTracker:
     def record_superseded(
         self, statement_id: str, record: ProvenanceRecord, reason: str, *, timestamp: datetime | None = None
     ) -> ProvenanceEvent:
+        self.validate_source(record.source)
+        if record.authority is None and record.source in self.config.authorities:
+            record = record.model_copy(update={"authority": self.config.authorities[record.source]})
         event = ProvenanceEvent(
             statement_id=statement_id,
             event_type="superseded",

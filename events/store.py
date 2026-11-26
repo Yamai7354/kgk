@@ -21,6 +21,8 @@ class EventStore(Protocol):
 
     def all_events(self) -> list[KnowledgeEvent]: ...
 
+    def events_after_rowid(self, rowid: int) -> list[tuple[int, KnowledgeEvent]]: ...
+
 
 class InMemoryEventStore:
     """In-memory implementation of the authoritative Knowledge Event Store."""
@@ -51,3 +53,6 @@ class InMemoryEventStore:
 
     def all_events(self) -> list[KnowledgeEvent]:
         return list(self._events)
+
+    def events_after_rowid(self, rowid: int) -> list[tuple[int, KnowledgeEvent]]:
+        return [(idx + 1, ev) for idx, ev in enumerate(self._events) if (idx + 1) > rowid]

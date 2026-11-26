@@ -182,7 +182,7 @@ def test_embeddings_store_operations(kgk):
     assert fetched.vector == [0.1, 0.2, 0.9]
 
     # Search similarity
-    search_results = kgk.embeddings.search([0.1, 0.2, 0.85], top_k=1)
+    search_results = kgk.embeddings.search([0.1, 0.2, 0.85], namespaces="global", top_k=1)
     assert len(search_results) == 1
     assert search_results[0].entity_id == entity.id
     assert search_results[0].score > 0.99

@@ -110,10 +110,10 @@ async def main():
         print(f"Error: Required test files not found in {eval_dir}")
         return
 
-    with open(pool_file, "r", encoding="utf-8") as f:
+    with open(pool_file, encoding="utf-8") as f:
         pool = [json.loads(line) for line in f if line.strip()]
 
-    with open(cases_file, "r", encoding="utf-8") as f:
+    with open(cases_file, encoding="utf-8") as f:
         cases = [json.loads(line) for line in f if line.strip()]
 
     print(f"Loaded {len(pool)} memory items and {len(cases)} evaluation queries.")
