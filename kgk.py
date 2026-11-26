@@ -55,6 +55,8 @@ from namespaces import (
     NamespaceScope,
 )
 from ontology import RelationDefinition, RelationRegistry
+from projection.cursor import CursorTracker, InMemoryCursorTracker, SqliteCursorTracker
+from projection.projector import Projector
 from provenance import ProvenanceEvent, ProvenanceRecord, ProvenanceTracker, Source
 from retraction import RetractionResult, RetractionService
 from retrieval import (
@@ -149,6 +151,11 @@ __all__ = [
     # Storage Backends
     "SqliteGraphStore",
     "SqliteEventStore",
+    # Projection
+    "Projector",
+    "CursorTracker",
+    "SqliteCursorTracker",
+    "InMemoryCursorTracker",
     # Application Clients
     "MinaCanonClient",
     "CANON_AUTHORITY",

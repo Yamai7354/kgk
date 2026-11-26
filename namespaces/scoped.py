@@ -58,7 +58,7 @@ class NamespaceScope:
         self._require_write()
         self._require_owned_namespace(payload.namespace)
         for value in (payload.subject, payload.relation, payload.object):
-            self._require_owned_namespace(value.namespace)
+            self._require_read_namespace(value.namespace)
         return self.kernel.ingest(payload, strict_schema=strict_schema)
 
     def ingest_document(
