@@ -163,7 +163,7 @@ def test_projector_rebuild_reproduces_same_ids(tmp_path):
         assert rebuilt_rec.namespace == orig_rec.namespace
 
 
-def test_cli_rebuild_command(tmp_path):
+def test_cli_rebuild_command(tmp_path, capsys):
     db_path = str(tmp_path / "cli_rebuild.db")
     kernel = KnowledgeGraphKernel.persistent(db_path)
     try:
@@ -178,6 +178,22 @@ def test_cli_rebuild_command(tmp_path):
     finally:
         kernel.close()
 
-    # Run kgk rebuild via CLI entry point
-    exit_code = main(["--db", db_path, "rebuild", "--target", "graph"])
-    assert exit_code == 0
+    # Refuses without --namespace or --all-namespaces (KGK-8)
+    exit_code_refuse = main(["--db", db_path, "rebuild", "--target", "graph"])
+    assert exit_code_refuse == 1
+    err_out = capsys.readouterr().err
+    assert "Rebuild requires --namespace" in err_out
+
+    # Asking for qdrant without --qdrant-url exits with error (KGK-7)
+    exit_code_no_qdrant = main(["--db", db_path, "rebuild", "--target", "qdrant", "--all-namespaces"])
+    assert exit_code_no_qdrant == 1
+    err_out2 = capsys.readouterr().err
+    assert "missing --qdrant-url" in err_out2
+
+    # Succeeds with --all-namespaces
+    exit_code_all = main(["--db", db_path, "rebuild", "--target", "graph", "--all-namespaces"])
+    assert exit_code_all == 0
+
+    # Succeeds with --namespace
+    exit_code_ns = main(["--db", db_path, "rebuild", "--target", "graph", "--namespace", "global"])
+    assert exit_code_ns == 0

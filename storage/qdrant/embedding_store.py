@@ -41,7 +41,11 @@ class QdrantEmbeddingStore:
         if client is not None:
             self._client = client
         elif url is not None:
-            self._client = QdrantClient(url=url)
+            if url.startswith("http://localhost:"):
+                url = url.replace("http://localhost:", "http://127.0.0.1:", 1)
+            elif url.startswith("https://localhost:"):
+                url = url.replace("https://localhost:", "https://127.0.0.1:", 1)
+            self._client = QdrantClient(url=url, timeout=30.0)
         else:
             self._client = QdrantClient(":memory:")
 
@@ -181,8 +185,27 @@ class QdrantEmbeddingStore:
             results.append(SimilarityResult(entity_id=eid, score=point.score))
         return results
 
-    def clear(self) -> None:
-        """Clear and recreate collection (used during rebuild)."""
+    def clear(self, namespaces: list[str] | str | None = None) -> None:
+        """Clear points belonging to namespaces, or clear and recreate this collection."""
+        if namespaces is not None:
+            ns_list = [namespaces] if isinstance(namespaces, str) else list(namespaces)
+            if not ns_list:
+                return
+            self._client.delete(
+                collection_name=self.collection_name,
+                points_selector=models.FilterSelector(
+                    filter=models.Filter(
+                        must=[
+                            models.FieldCondition(
+                                key="namespace",
+                                match=models.MatchAny(any=ns_list),
+                            )
+                        ]
+                    )
+                ),
+            )
+            return
+
         try:
             self._client.delete_collection(self.collection_name)
         except Exception:

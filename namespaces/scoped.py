@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from drivers.extractors import Extractor
 from drivers.models import Document
 from epistemic.models import Perspective
-from events.models import KnowledgeEvent
+from events.models import EventType, KnowledgeEvent
 from ingestion.pipeline import IngestionResult
 from models.entity import Entity
 from models.statement import Statement, StatementCreate
@@ -91,6 +91,47 @@ class NamespaceScope:
     def all_entities(self) -> list[Entity]:
         allowed = set(self.read_namespaces)
         return [entity for entity in self.kernel.store.all_entities() if entity.namespace in allowed]
+
+    def ensure_entity(
+        self,
+        label: str,
+        type: str = "Thing",
+        properties: dict[str, Any] | None = None,
+    ) -> Entity:
+        """Finds or creates an authoritative entity in the scope's namespace or parent."""
+        self._require_write()
+        allowed = set(self.read_namespaces)
+
+        # 1. Look in scope's own namespace first
+        for ent in self.kernel.store.all_entities():
+            if ent.is_active and ent.label == label and ent.namespace == self.namespace:
+                return ent
+
+        # 2. Look in parent namespaces (read scope)
+        for ent in self.kernel.store.all_entities():
+            if ent.is_active and ent.label == label and ent.namespace in allowed:
+                return ent
+
+        # 3. Not found: create entity in this namespace
+        entity = Entity(
+            label=label,
+            type=type,
+            namespace=self.namespace,
+            properties=properties or {},
+        )
+        self.kernel.store.add_entity(entity)
+        if self.kernel.events is not None:
+            self.kernel.events.append(
+                KnowledgeEvent(
+                    event_type=EventType.ENTITY_CREATE,
+                    timestamp=entity.created_at,
+                    target_id=entity.id,
+                    namespace=self.namespace,
+                    actor=self.actor,
+                    payload=entity.model_dump(mode="json"),
+                )
+            )
+        return entity
 
     def query(
         self,

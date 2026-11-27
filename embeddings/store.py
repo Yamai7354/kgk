@@ -67,6 +67,14 @@ class InMemoryEmbeddingStore:
     def delete(self, entity_id: str) -> bool:
         return self._records.pop(entity_id, None) is not None
 
+    def clear(self, namespaces: list[str] | str | None = None) -> None:
+        """Clear vector records, optionally restricted to specific namespaces."""
+        if namespaces is None:
+            self._records.clear()
+        else:
+            ns_set = {namespaces} if isinstance(namespaces, str) else set(namespaces)
+            self._records = {k: v for k, v in self._records.items() if v.namespace not in ns_set}
+
     def search(
         self,
         query_vector: list[float],

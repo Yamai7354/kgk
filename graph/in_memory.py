@@ -11,6 +11,18 @@ class InMemoryGraphStore:
         self._relations: dict[str, Relation] = {}
         self._statements: dict[str, Statement] = {}
 
+    def clear(self, namespaces: list[str] | str | None = None) -> None:
+        """Clear graph elements, optionally restricted to specific namespaces."""
+        if namespaces is None:
+            self._entities.clear()
+            self._relations.clear()
+            self._statements.clear()
+        else:
+            ns_set = {namespaces} if isinstance(namespaces, str) else set(namespaces)
+            self._entities = {k: v for k, v in self._entities.items() if getattr(v, "namespace", "global") not in ns_set}
+            self._relations = {k: v for k, v in self._relations.items() if getattr(v, "namespace", "global") not in ns_set}
+            self._statements = {k: v for k, v in self._statements.items() if getattr(v, "namespace", "global") not in ns_set}
+
     def add_entity(self, entity: Entity) -> Entity:
         self._entities[entity.id] = entity
         return entity

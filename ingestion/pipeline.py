@@ -166,12 +166,21 @@ class IngestionPipeline:
             if match is not None and match.match_type in ("exact_id", "alias", "canonical_merge"):
                 return match.entity, False
 
-        # Check if an active entity with the exact same label already exists in the same namespace
+        # Check if an active entity with the exact same label already exists in the same namespace or parent
+        allowed_scope = set(self._namespaces.resolve_read_scope(namespace)) if self._namespaces else {namespace}
         for existing in self._store.all_entities():
             if (
                 existing.is_active
                 and existing.label == value.label
                 and getattr(existing, "namespace", "global") == namespace
+            ):
+                return existing, False
+
+        for existing in self._store.all_entities():
+            if (
+                existing.is_active
+                and existing.label == value.label
+                and getattr(existing, "namespace", "global") in allowed_scope
             ):
                 return existing, False
 

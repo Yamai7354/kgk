@@ -25,6 +25,22 @@ class SqliteGraphStore:
     def close(self) -> None:
         self._conn.close()
 
+    def clear(self, namespaces: list[str] | str | None = None) -> None:
+        """Wipe tables, optionally restricted to specific namespaces."""
+        with sqlite_write(self._conn):
+            if namespaces is None:
+                self._conn.execute("DELETE FROM statements")
+                self._conn.execute("DELETE FROM relations")
+                self._conn.execute("DELETE FROM entities")
+            else:
+                ns_list = [namespaces] if isinstance(namespaces, str) else list(namespaces)
+                if not ns_list:
+                    return
+                placeholders = ",".join("?" for _ in ns_list)
+                self._conn.execute(f"DELETE FROM statements WHERE namespace IN ({placeholders})", ns_list)
+                self._conn.execute(f"DELETE FROM relations WHERE namespace IN ({placeholders})", ns_list)
+                self._conn.execute(f"DELETE FROM entities WHERE namespace IN ({placeholders})", ns_list)
+
     def add_entity(self, entity: Entity) -> Entity:
         with sqlite_write(self._conn):
             self._conn.execute(

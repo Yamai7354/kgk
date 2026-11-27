@@ -120,20 +120,119 @@ def handle_rebuild(args: argparse.Namespace, kgk: KnowledgeGraphKernel) -> int:
     from projection.cursor import SqliteCursorTracker
     from projection.projector import Projector
 
+    # 1. Require --namespace or --all-namespaces (KGK-8)
+    if not getattr(args, "namespace", None) and not getattr(args, "all_namespaces", False):
+        print(
+            "[ERROR] Rebuild requires --namespace <ns> or --all-namespaces to prevent accidental data loss.",
+            file=sys.stderr,
+        )
+        return 1
+
+    # 2. Configure real stores if options given (KGK-7)
+    graph_store = kgk.store
+    neo4j_store = None
+    if getattr(args, "neo4j_url", None):
+        from storage.neo4j.graph_store import Neo4jGraphStore
+
+        neo4j_store = Neo4jGraphStore(uri=args.neo4j_url)
+        graph_store = neo4j_store
+
+    embedding_store = kgk.embeddings
+    embed_dim = 1024
+    embedder = None
+    if getattr(args, "embed_url", None):
+        import httpx
+
+        embed_url = args.embed_url.rstrip("/")
+        if not embed_url.endswith("/embeddings"):
+            embed_url = f"{embed_url}/embeddings"
+        client = httpx.Client(timeout=30.0)
+        embed_model = getattr(args, "embed_model", "mxbai-embed-large-v1")
+
+        def sync_embedder(text: str) -> list[float]:
+            r = client.post(embed_url, json={"model": embed_model, "input": text})
+            r.raise_for_status()
+            data = r.json()["data"]
+            return data[0]["embedding"]
+
+        embedder = sync_embedder
+        try:
+            embed_dim = len(embedder("probe"))
+        except Exception:
+            embed_dim = 1024
+
+    if getattr(args, "qdrant_url", None):
+        from storage.qdrant.embedding_store import QdrantEmbeddingStore
+
+        coll_name = getattr(args, "collection", None) or "kgk_mxbai_1024"
+        embedding_store = QdrantEmbeddingStore(
+            url=args.qdrant_url,
+            collection_name=coll_name,
+            vector_size=embed_dim,
+        )
+
+    # 3. Target store verification: stop with error if requested target lacks configured store
+    from storage.neo4j.graph_store import Neo4jGraphStore
+    from storage.qdrant.embedding_store import QdrantEmbeddingStore
+
+    has_qdrant = isinstance(embedding_store, QdrantEmbeddingStore) or bool(getattr(args, "qdrant_url", None))
+    has_neo4j = isinstance(graph_store, Neo4jGraphStore) or bool(getattr(args, "neo4j_url", None))
+
+    if args.target in ("qdrant", "embeddings") and not has_qdrant:
+        print(
+            f"[ERROR] Target '{args.target}' requested but no Qdrant store is configured (missing --qdrant-url).",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.target == "neo4j" and not has_neo4j:
+        print(
+            f"[ERROR] Target '{args.target}' requested but no Neo4j store is configured (missing --neo4j-url).",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.target == "all":
+        missing = []
+        if not has_neo4j:
+            missing.append("--neo4j-url")
+        if not has_qdrant:
+            missing.append("--qdrant-url")
+        if missing:
+            print(
+                f"[ERROR] Target 'all' requested but required store(s) are missing: {', '.join(missing)}.",
+                file=sys.stderr,
+            )
+            return 1
+
     cursor_tracker = None
     if getattr(kgk.events, "_conn", None):
         cursor_tracker = SqliteCursorTracker(connection=kgk.events._conn)
 
     projector = getattr(kgk, "projector", None)
-    if projector is None:
+    if projector is None or getattr(args, "neo4j_url", None) or getattr(args, "qdrant_url", None) or embedder:
         projector = Projector(
             event_store=kgk.events,
-            graph_store=kgk.store,
-            embedding_store=kgk.embeddings,
+            graph_store=graph_store,
+            embedding_store=embedding_store,
             cursor_tracker=cursor_tracker,
+            embedder=embedder,
         )
 
-    results = projector.rebuild(target=args.target)
+    # 4. Resolve namespaces (KGK-8)
+    if getattr(args, "namespace", None):
+        target_namespaces = [args.namespace]
+        if getattr(args, "include_parent", False):
+            target_namespaces = kgk.namespaces.resolve_read_scope(args.namespace)
+    else:
+        target_namespaces = None
+
+    try:
+        results = projector.rebuild(target=args.target, namespaces=target_namespaces)
+    except Exception as exc:
+        print(f"[ERROR] Rebuild failed: {exc}", file=sys.stderr)
+        return 1
+
     print(f"[OK] Rebuild Completed for target: {args.target}")
     for target_name, count in results.items():
         print(f"     Target '{target_name}': {count} events projected")
@@ -217,6 +316,26 @@ def main(argv: list[str] | None = None) -> int:
         choices=["neo4j", "qdrant", "all", "graph", "embeddings"],
         default="all",
         help="Target store to rebuild",
+    )
+    p_rebuild.add_argument("--neo4j-url", default=None, help="Neo4j bolt URL")
+    p_rebuild.add_argument("--qdrant-url", default=None, help="Qdrant HTTP URL")
+    p_rebuild.add_argument("--collection", default=None, help="Qdrant collection name")
+    p_rebuild.add_argument("--embed-url", default=None, help="Embedding server URL (e.g. LM Studio)")
+    p_rebuild.add_argument(
+        "--embed-model",
+        default="mxbai-embed-large-v1",
+        help="Embedding model name (default: mxbai-embed-large-v1)",
+    )
+    p_rebuild.add_argument("--namespace", "-n", default=None, help="Namespace to wipe and rebuild")
+    p_rebuild.add_argument(
+        "--include-parent",
+        action="store_true",
+        help="Include parent namespace in rebuild",
+    )
+    p_rebuild.add_argument(
+        "--all-namespaces",
+        action="store_true",
+        help="Wipe and rebuild all namespaces (refuses without --namespace or --all-namespaces)",
     )
 
     parsed = parser.parse_args(argv)

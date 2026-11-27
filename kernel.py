@@ -170,7 +170,10 @@ class KnowledgeGraphKernel:
     def close(self) -> None:
         """Close storage resources owned by this kernel when supported."""
         closed: set[int] = set()
-        for resource in (*getattr(self, "_owned_stores", ()), self.store, self.events):
+        resources = getattr(self, "_owned_stores", None)
+        if resources is None:
+            resources = (self.store, self.events)
+        for resource in resources:
             if id(resource) in closed:
                 continue
             close = getattr(resource, "close", None)
