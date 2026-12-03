@@ -10,6 +10,19 @@ On a mutation exception, SQLite rolls back both events and projection writes. Th
 
 The default in-memory composition restores its built-in collections on failure but provides no process durability. Individually constructed same-file SQLite graph/event stores are joined when wired into a kernel. Custom stores, decorators and separate databases require an explicit host transaction composition; sharing compatible method names does not create a distributed transaction. Low-level administrative store writes and standalone services outside kernel wiring do not carry the kernel's mutation guarantee.
 
+## Character-runtime composition (Neo4j + Qdrant)
+
+`KnowledgeGraphKernel.character_runtime(...)` (K1, `f3af6ea`) uses a SQLite event store as the authority with a Neo4j graph store and Qdrant embedding store as projections. **The one-transaction guarantee above does not extend to Neo4j or Qdrant.** The event append is in SQLite; the graph write goes to Neo4j directly. After a failure, or when a projection is suspected to have drifted, rebuild it from the log:
+
+```bash
+kgk --db data/kgk.db rebuild --namespace char:ruoxi --include-parent --target all \
+    --neo4j-url bolt://localhost:7687 --qdrant-url http://localhost:6333 --embed-url http://localhost:1234/v1
+```
+
+`rebuild` refuses to run without `--namespace` or `--all-namespaces`, wipes only the requested namespaces (KGK-8), refuses a target that has no store configured, and replays with the original IDs so a repeat is idempotent (KGK-7). `Projector.catch_up` applies only events after each target's cursor; a target that fails at an event logs a warning and stops advancing there.
+
+`NamespaceScope.ensure_entity` (KGK-9) is not wrapped in `atomic_mutation`: it writes the entity and then appends its `ENTITY_CREATE` event.
+
 ## History and reconstruction
 
 Graph migration, `replay()` and `as_known_at(...)` use one event reducer. Confidence reinforcement is restored from PROVENANCE_ATTACH, alongside assertion, retraction, supersession and merge state. Live retraction/merge timestamps match their authoritative events. SQLite history is read in append order (row insertion order), not sorted by producer timestamps; `as_known_at` applies its time cutoff without reordering the remaining history.

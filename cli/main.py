@@ -301,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Namespace registration
     p_namespace = subparsers.add_parser("namespace", help="Register a durable namespace")
-    p_namespace.add_argument("namespace_id", help="Namespace id, such as project:ape")
+    p_namespace.add_argument("namespace_id", help="Namespace id, such as char:ruoxi")
     p_namespace.add_argument("--parent", default="global", help="Parent namespace")
     p_namespace.add_argument("--description", default=None, help="Namespace description")
     p_namespace.add_argument("--read-only", action="store_true", help="Reject scoped writes")

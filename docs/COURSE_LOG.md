@@ -1,6 +1,21 @@
 # KGK Course Log
 
-## 2026-10-18 - AUD-01: make event authority transactional and reproducible
+## 2026-12-01 - APE retired; CRS is the character consumer
+
+- **Previous understanding:** APE (Agent Personality Engine) was the character-side consumer of KGK.
+- **New understanding:** APE's multi-agent design was retired in November 2026 and its repo became **CRS** (Character Runtime and Staging, `E:\ai\crs`). CRS uses the character-runtime composition with `char:<id>` / `world:<world_id>` namespaces. Older CRS logs keep the retired `ape.memory.*` scope names unchanged on purpose.
+- **Effect:** Docs that named APE as an active consumer now name CRS. Historical entries below keep "APE".
+
+## 2026-11-25 to 2026-11-27 - CW-1 storage: character-runtime composition (K0–K9)
+
+- **Scale:** Project and cross-project (CRS).
+- **Previous understanding:** KGK's durable composition was SQLite only, with every write inside one SQLite transaction.
+- **Adjustment:** Added `KnowledgeGraphKernel.character_runtime(...)` (lean: no auto conflict resolution, consolidation or decay; enforced source tags `seed`/`scene`/`narrator`/`phone`), `Neo4jGraphStore` (Neo4j 5.26), `QdrantEmbeddingStore` (`kgk_mxbai_1024`), `Projector` with `SqliteCursorTracker`, and `kgk rebuild`. Child namespaces may reference parent-world entities. KGK-7/8/9 then made rebuild target-selectable and namespace-scoped and fixed entity resolution across parent/child scopes.
+- **Boundary impact:** Neo4j and Qdrant are projections outside the SQLite transaction; the event log stays the authority and `rebuild` is the repair path.
+- **Evidence:** `tests/test_character_runtime_kernel.py`, `test_graph_contract.py`, `test_projector_and_rebuild.py`, `test_rebuild_integration.py`, `test_qdrant_storage.py`, `test_shared_world_private_beliefs.py`, `test_provenance_sources.py`, `test_entity_resolution.py`. Commits `f3af6ea`, `b999877`, `68a2868`.
+- **Documents:** Project Status, System Map, Integrity and Recovery, README, User Guide.
+
+## 2026-10-18 - AUD-01 (committed 2026-11-25 as `a22cb96`): make event authority transactional and reproducible
 
 - **Scale:** Project and cross-project handoff.
 - **Previous understanding:** Persistent stores sharing a database filename were treated as a coherent durable authority, and replay was described as equivalent to the current graph.

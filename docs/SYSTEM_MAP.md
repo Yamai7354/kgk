@@ -12,9 +12,12 @@ KGK turns admitted statements into durable, provenance-bearing knowledge and mak
 | Scoped capability | The supported application boundary for namespace-limited reads and writes |
 | Ingestion | Entity/relation resolution, statement validation, deduplication, and event emission |
 | Event store | Append-only authority for knowledge transitions and namespace registration |
-| Graph store | Queryable projection of entities, relations, and statements |
+| Graph store | Queryable projection of entities, relations, and statements (in-memory, SQLite, or Neo4j) |
+| Embedding store | Derived vector index (in-memory or Qdrant, collection `kgk_mxbai_1024` by default) |
+| Projector | Replays committed events onto graph and vector targets after a per-target cursor (`SqliteCursorTracker`); powers `catch_up` and `kgk rebuild` |
 | Retrieval | Scoped lookup, hybrid search, neighborhoods, paths, temporal views, and formatting |
 | Knowledge lifecycle | Conflict detection, retraction, supersession, consolidation, and provenance |
+| Provenance sources | Source tags with baseline authority (`seed` 100, `scene` 80, `narrator` 60, `phone` 50); enforced in the character-runtime composition |
 | HTTP and CLI adapters | Local interfaces that select a namespace scope before accessing knowledge; network hosts may bind selection to authentication through an authorizer callback |
 
 ## Flow
@@ -28,7 +31,7 @@ KGK turns admitted statements into durable, provenance-bearing knowledge and mak
 
 ## State and authority
 
-The append-only event store is KGK’s history authority. The graph store is the current query projection. Namespace registration is part of the durable knowledge history. Embeddings are derived indexes and may be rebuilt. Application databases remain authoritative for operational or business state that has not been promoted into KGK.
+The append-only event store is KGK’s history authority. The graph store is the current query projection; Neo4j and Qdrant targets track their position in the log with a cursor and can be wiped and rebuilt per namespace. Namespace registration is part of the durable knowledge history. Embeddings are derived indexes and may be rebuilt. Application databases remain authoritative for operational or business state that has not been promoted into KGK.
 
 ## External boundaries
 
@@ -36,4 +39,10 @@ Applications supply domain admission policy and a validated namespace selection.
 
 ## Intended and current topology
 
-The built-in persistent composition now connects durable namespace capabilities, history and graph writes through one SQLite transaction boundary. The default constructor remains in-memory. AUD-04 verifies the updated transaction-aware Observer decorator with persistent KGK; the full agent/observation journey remains separate integration work. See [Mutation integrity and recovery](INTEGRITY_AND_RECOVERY.md) for supported composition and migration limits.
+There are three compositions:
+
+- **Default** (`KnowledgeGraphKernel()`): in-memory, for tests.
+- **Persistent** (`KnowledgeGraphKernel.persistent(db_path)`): durable namespace capabilities, history and graph writes share one SQLite transaction boundary.
+- **Character runtime** (`KnowledgeGraphKernel.character_runtime(db_path, graph_store, embedding_store)`): SQLite event log as authority, Neo4j graph and Qdrant vector projections, conflict auto-resolution / consolidation / decay off, source tags enforced. This is what CRS (the character runtime that replaced APE) runs. Neo4j and Qdrant writes are not inside the SQLite transaction; `kgk rebuild` re-derives them from the log.
+
+Child namespaces (for example `char:ruoxi`) may reference entities in their parent (`world:apartment`) but never in a sibling. AUD-04 verifies the updated transaction-aware Observer decorator with persistent KGK; the full agent/observation journey remains separate integration work. See [Mutation integrity and recovery](INTEGRITY_AND_RECOVERY.md) for supported composition and migration limits.

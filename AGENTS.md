@@ -52,4 +52,8 @@ When interacting with the database, you have two primary methods:
 - Embedding implementations MUST conform to `EmbeddingStore`.
 - Application-facing access MUST use `KnowledgeGraphKernel.scope(...)`; direct store access is an administrative/internal boundary.
 - Non-global namespaces MUST be registered through `KnowledgeGraphKernel.register_namespace(...)` so their hierarchy survives restart.
-- Reads and mutations MUST NOT cross sibling namespace boundaries. Inherited parent knowledge is readable but is not writable through a child capability.
+- Reads and mutations MUST NOT cross sibling namespace boundaries. Inherited parent knowledge is readable but is not writable through a child capability. A child statement may reference a parent entity (for example `char:ruoxi` referring to an entity in `world:apartment`).
+- The SQLite event log is the authority. Neo4j and Qdrant are projections; repair them with `kgk rebuild`, never by editing them directly.
+- `kgk rebuild` wipes data. Always pass `--namespace <ns>`; use `--all-namespaces` only on disposable databases. Never point it at CRS's live `data/kgk.db`, Neo4j or Qdrant without Randy's go-ahead.
+- In the character-runtime composition only the source tags `seed`, `scene`, `narrator` and `phone` are accepted.
+- APE was retired in November 2026; its repo is now CRS (`E:\ai\crs`). Stored names `ape.memory.*` in old event logs are intentionally left unchanged.

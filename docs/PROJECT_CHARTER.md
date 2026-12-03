@@ -31,12 +31,12 @@ KGK namespaces enforce the capability supplied by the host. They do not replace 
 
 ## Infrastructure position
 
-APE, MAP, Mina, Enterprise, and other consumers may share a KGK composition without sharing all knowledge. Each integrates through a namespace-scoped client or capability. MAR may expose KGK through a replaceable memory boundary but does not become the knowledge authority.
+CRS (the character runtime that replaced APE in November 2026), MAP, Mina, Enterprise, and other consumers may share a KGK composition without sharing all knowledge. Each integrates through a namespace-scoped client or capability. MAR may expose KGK through a replaceable memory boundary but does not become the knowledge authority.
 
 ## Important assumptions
 
 - `global` is the root namespace and is readable through inheritance when policy allows it.
 - Project and agent namespaces must be registered before scoped use.
-- SQLite is the initial durable local composition; storage remains replaceable.
+- The SQLite event log is the durable authority. Graph and vector stores (SQLite, Neo4j, Qdrant) are replaceable projections.
 - Direct store access is an administrative/internal boundary. Application code uses scoped KGK access.
 - Published GitHub history is the baseline, while `E:\ai\kgk` is the only active working checkout.

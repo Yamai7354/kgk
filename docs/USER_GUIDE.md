@@ -44,6 +44,22 @@ kgk = KnowledgeGraphKernel.persistent("knowledge.db")
 
 The persistent constructor opens the graph projection and append-only event ledger as one KGK composition. Namespace registrations and knowledge are restored from that database after restart.
 
+### Character-Runtime Composition (SQLite log + Neo4j + Qdrant)
+```python
+from kgk import KnowledgeGraphKernel
+from storage.neo4j import Neo4jGraphStore
+from storage.qdrant import QdrantEmbeddingStore
+
+kgk = KnowledgeGraphKernel.character_runtime(
+    "data/kgk.db",
+    graph_store=Neo4jGraphStore(uri="bolt://localhost:7687"),
+    embedding_store=QdrantEmbeddingStore(url="http://localhost:6333"),
+)
+kgk.catch_up()  # apply any events the projections have not seen yet
+```
+
+This is the composition CRS uses. The SQLite event log is the authority; Neo4j and Qdrant are projections updated outside its transaction and rebuildable with `kgk rebuild`. Conflict auto-resolution, consolidation and confidence decay are off. Provenance `source` must be one of `seed` (authority 100), `scene` (80), `narrator` (60) or `phone` (50); other sources are rejected. Install the optional extras `knowledge-graph-kernel[neo4j]` and `[qdrant]`.
+
 ### Hot-Swapping & Live Migration
 To migrate an in-memory kernel or another store to SQLite without losing history:
 ```python
@@ -223,4 +239,9 @@ kgk --db knowledge.db path -n project:mina --start <id1> --end <id2>
 
 # Replay
 kgk --db knowledge.db replay
+
+# Rebuild projections from event zero. Requires --namespace (optionally --include-parent)
+# or --all-namespaces. --target is neo4j, qdrant, all, graph or embeddings.
+kgk --db knowledge.db rebuild -n project:mina --target qdrant --qdrant-url http://localhost:6333 \
+    --embed-url http://localhost:1234/v1 --embed-model mxbai-embed-large-v1
 ```

@@ -14,6 +14,7 @@ KGK is an event-sourced, bi-temporal, namespace-partitioned Knowledge Graph Kern
 - [System Map](docs/SYSTEM_MAP.md) — components, state, and cross-project flow
 - [Course Log](docs/COURSE_LOG.md) — meaningful changes in project direction
 - [Kernel Invariants](docs/KERNEL_INVARIANTS.md) — non-negotiable knowledge laws
+- [Mutation Integrity and Recovery](docs/INTEGRITY_AND_RECOVERY.md) — transaction guarantees, rebuild, and limits
 - [User and Developer Guide](docs/USER_GUIDE.md) — usage details
 
 ---
@@ -27,9 +28,10 @@ KGK is an event-sourced, bi-temporal, namespace-partitioned Knowledge Graph Kern
 5. **Bayesian Deduplication & Confidence Decay**: Merges identical triples to reinforce confidence ($c = 1 - (1 - c_1)(1 - c_2)$) while decaying ephemeral assertions via exponential half-life models.
 6. **Multi-Modal Hybrid Retrieval & Pathfinding**: Reciprocal Rank Fusion (RRF) over lexical keywords and dense vector embeddings, with multi-hop BFS pathfinding and LLM prompt context formatting (Markdown, Mermaid, JSON-LD).
 7. **Document Drivers & Span Provenance**: Ingests raw text, markdown key-values, regex patterns, or JSON entity cards with character/line span citations.
-8. **ACID Storage Backends**: Ships with ephemeral In-Memory and persistent SQLite graph and event stores with live migration.
+8. **Storage Backends**: Ships with ephemeral In-Memory and persistent SQLite graph and event stores (one SQLite transaction for history and projection), plus optional Neo4j graph and Qdrant vector projections fed from the event log by a cursor-tracking `Projector` and rebuildable per namespace.
 9. **Domain Client Layer**: High-level character canon clients (e.g. `MinaCanonClient`) demonstrate application-specific authority tiers.
-10. **Durable Namespace Capabilities**: Registered namespace hierarchies survive restart, constrain reads and writes, and support deliberate parent inheritance without exposing sibling knowledge.
+10. **Durable Namespace Capabilities**: Registered namespace hierarchies survive restart, constrain reads and writes, and support deliberate parent inheritance without exposing sibling knowledge. Child namespaces may reference parent entities (e.g. a character's `char:ruoxi` referring to people and places in `world:apartment`).
+11. **Character-Runtime Composition**: `KnowledgeGraphKernel.character_runtime(...)` is the lean composition CRS runs: SQLite event log as authority, Neo4j + Qdrant projections, enforced source tags (`seed`, `scene`, `narrator`, `phone`), and no automatic conflict resolution, consolidation or confidence decay.
 
 ---
 
@@ -38,8 +40,8 @@ KGK is an event-sourced, bi-temporal, namespace-partitioned Knowledge Graph Kern
 ```text
                       APPLICATIONS & AGENTS
         ┌───────────────────────┼───────────────────────┐
-   Mina Lore Agent         Work Memory Agent       CLI Utility
-  (clients.mina.Client)      (Custom Client)          (kgk CLI)
+   CRS characters          Mina Lore Agent         CLI Utility
+ (character_runtime)    (clients.mina.Client)      (kgk CLI)
         │                       │                       │
         └───────────────────────┴───────────────────────┘
                                 │
@@ -49,7 +51,8 @@ KGK is an event-sourced, bi-temporal, namespace-partitioned Knowledge Graph Kern
    ▼            ▼               ▼               ▼            ▼
  Events       Graph         Epistemic       Temporal      Storage
 (Append-Only (Adjacency &   (Perspectives  (as_of vs    (SQLite /
- Ledger)      Traversal)     & Conflicts)   as_known_at) In-Memory)
+ Ledger)      Traversal)     & Conflicts)   as_known_at) In-Memory /
+                                                            Neo4j+Qdrant)
 ```
 
 ---
@@ -73,24 +76,24 @@ from kgk import KnowledgeGraphKernel, Namespace, StatementCreate, ProvenanceReco
 kernel = KnowledgeGraphKernel.persistent("data/kgk.db")
 
 # 2. Register once, then obtain a project-scoped capability
-kernel.register_namespace(Namespace(id="project:ape", parent_id="global"))
-ape_knowledge = kernel.scope("project:ape", actor="ape-runtime")
+kernel.register_namespace(Namespace(id="project:crs", parent_id="global"))
+crs_knowledge = kernel.scope("project:crs", actor="crs-runtime")
 
 # 3. Ingest knowledge through that capability
-result = ape_knowledge.ingest(
+result = crs_knowledge.ingest(
     StatementCreate(
-        subject={"label": "APE", "type": "Project", "namespace": "project:ape"},
-        relation={"label": "owns", "namespace": "project:ape"},
-        object={"label": "character meaning", "namespace": "project:ape"},
+        subject={"label": "CRS", "type": "Project", "namespace": "project:crs"},
+        relation={"label": "owns", "namespace": "project:crs"},
+        object={"label": "character meaning", "namespace": "project:crs"},
         provenance=ProvenanceRecord(source="creator_canon", authority=100, confidence=1.0),
-        namespace="project:ape",
+        namespace="project:crs",
         epistemic_status=EpistemicStatus.FACT,
     )
 )
 
-# 4. Retrieval stays inside project:ape plus inherited parent knowledge
-search_results = ape_knowledge.search_hybrid(query_text="character", top_k=5)
-prompt_md = ape_knowledge.format_neighborhood(result.subject.id, format_type="markdown")
+# 4. Retrieval stays inside project:crs plus inherited parent knowledge
+search_results = crs_knowledge.search_hybrid(query_text="character", top_k=5)
+prompt_md = crs_knowledge.format_neighborhood(result.subject.id, format_type="markdown")
 print(prompt_md)
 kernel.close()
 ```
@@ -122,18 +125,39 @@ The `kgk` command-line utility provides instant management over graphs:
 
 ```bash
 # Register once, then use the same durable database and namespace
-kgk --db data/kgk.db namespace project:ape
-kgk --db data/kgk.db ingest -n project:ape -s "APE" -r "owns" -o "character meaning"
+kgk --db data/kgk.db namespace project:crs
+kgk --db data/kgk.db ingest -n project:crs -s "CRS" -r "owns" -o "character meaning"
 
 # Hybrid Search
-kgk --db data/kgk.db search -n project:ape -q "character"
+kgk --db data/kgk.db search -n project:crs -q "character"
 
 # Path Finding
-kgk --db data/kgk.db path -n project:ape --start <id1> --end <id2> --max-depth 3
+kgk --db data/kgk.db path -n project:crs --start <id1> --end <id2> --max-depth 3
 
 # Replay & Verify Event Ledger
 kgk --db data/kgk.db replay
+
+# Wipe and rebuild Neo4j/Qdrant projections for one namespace from the event log
+# (refuses without --namespace or --all-namespaces)
+kgk --db data/kgk.db rebuild -n char:ruoxi --include-parent --target all \
+    --neo4j-url bolt://localhost:7687 --qdrant-url http://localhost:6333 --embed-url http://localhost:1234/v1
 ```
+
+### Character-runtime composition
+
+```python
+from kgk import KnowledgeGraphKernel
+from storage.neo4j import Neo4jGraphStore              # pip install "knowledge-graph-kernel[neo4j]"
+from storage.qdrant import QdrantEmbeddingStore        # pip install "knowledge-graph-kernel[qdrant]"
+
+kernel = KnowledgeGraphKernel.character_runtime(
+    "data/kgk.db",
+    graph_store=Neo4jGraphStore(uri="bolt://localhost:7687"),
+    embedding_store=QdrantEmbeddingStore(url="http://localhost:6333"),  # collection kgk_mxbai_1024
+)
+```
+
+Neo4j and Qdrant writes are not part of the SQLite transaction; the event log is the authority and `kgk rebuild` re-derives the projections. See [Mutation Integrity and Recovery](docs/INTEGRITY_AND_RECOVERY.md).
 
 ---
 
