@@ -6,7 +6,7 @@ _Last checked against the code: 2026-12-03, at commit `68a2868` (2026-11-27)._
 
 KGK 1.1 supplies durable namespace registration, namespace-scoped application capabilities, a persistent SQLite composition, and (since the CW-1 storage work, K1–K9, 2026-11-25 to 11-27) a lean **character-runtime composition**: a SQLite event log as the authority, with Neo4j as the graph projection and Qdrant as the vector projection.
 
-All of this is committed on `main`. AUD-01 (mutation integrity) was committed as `a22cb96`; it is no longer only in the working tree. None of it is a published release yet.
+All of this is committed on the `character-runtime` branch; `main` is still at `257138d` (P0.1, 2026-11-25) and does not have AUD-01 or the storage work. AUD-01 (mutation integrity) was committed as `a22cb96`; it is no longer only in the working tree. None of it is a published release yet.
 
 | Commit | Work |
 |---|---|
