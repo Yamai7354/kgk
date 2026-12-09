@@ -17,3 +17,6 @@ data/
 .cursor/hooks/state/
 .kilo/agent-manager.json
 .kilo/kilo.jsonc
+.env
+.env.*
+!.env.example
