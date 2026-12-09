@@ -1,5 +1,7 @@
 # Knowledge Graph Kernel (KGK) Agent Instructions
 
+**Precedence:** existing code wins over a conflicting instruction file unless a migration is declared in it (with a date). If they conflict, follow the code and flag the stale instruction. *Reviewed 2026-12-09.*
+
 Welcome, agent! This project implements a modular Knowledge Graph Kernel. When operating inside this workspace, you must adhere to the following rules, architectural standards, and operational guidelines.
 
 ---
