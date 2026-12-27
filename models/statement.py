@@ -31,6 +31,7 @@ class StatementCreate(BaseModel):
     valid_from: datetime | None = None
     valid_until: datetime | None = None
     epistemic_status: EpistemicStatus = EpistemicStatus.FACT
+    derived_from: list[str] = Field(default_factory=list)
 
 
 class Statement(BaseModel):

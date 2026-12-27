@@ -23,6 +23,8 @@ class EventType(str, Enum):
     PROVENANCE_ATTACH = "provenance_attach"
     CONFLICT_DETECTED = "conflict_detected"
     CONFLICT_RESOLVED = "conflict_resolved"
+    LINEAGE_LINK = "lineage_link"
+    PREMISE_INVALIDATED = "premise_invalidated"
 
 
 class KnowledgeEvent(BaseModel):

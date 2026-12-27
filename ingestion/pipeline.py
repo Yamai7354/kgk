@@ -38,6 +38,7 @@ class IngestionPipeline:
         ontology: RelationRegistry | None = None,
         strict_schema: bool = False,
         namespaces: Any | None = None,
+        lineage: Any | None = None,
     ) -> None:
         self._store = store
         self._provenance = provenance
@@ -46,6 +47,7 @@ class IngestionPipeline:
         self._ontology = ontology or RelationRegistry()
         self.strict_schema = strict_schema
         self._namespaces = namespaces
+        self._lineage = lineage
 
     @atomic_mutation
     def ingest(self, payload: StatementCreate, strict_schema: bool | None = None) -> IngestionResult:
@@ -141,6 +143,23 @@ class IngestionPipeline:
             )
 
         self._provenance.record_ingestion(statement.id, payload.provenance, timestamp=recorded_at)
+
+        if payload.derived_from and self._lineage is not None:
+            added_parents = self._lineage.link(statement.id, payload.derived_from)
+            if added_parents and self._events is not None:
+                self._events.append(
+                    KnowledgeEvent(
+                        event_type=EventType.LINEAGE_LINK,
+                        timestamp=recorded_at,
+                        target_id=statement.id,
+                        namespace=payload.namespace,
+                        actor="ingestion-pipeline",
+                        payload={
+                            "child_statement_id": statement.id,
+                            "parent_statement_ids": added_parents,
+                        },
+                    )
+                )
 
         return IngestionResult(
             statement=statement,

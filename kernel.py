@@ -20,7 +20,7 @@ from models import Entity, Relation, Statement, StatementCreate, StatementStatus
 from namespaces import Namespace, NamespaceAccessError, NamespaceManager, NamespaceScope
 from ontology import RelationRegistry
 from provenance import ProvenanceTracker
-from retraction import RetractionResult, RetractionService
+from retraction import LineageTracker, RetractionResult, RetractionService
 from retrieval import (
     HybridSearchEngine,
     HybridSearchResult,
@@ -54,7 +54,8 @@ class KnowledgeGraphKernel:
         self.epistemic = AuthorityResolver()
         self.consolidation = ConsolidationService(self.store, self.events)
         self.entities = EntityService(self.store, self.consolidation, self.events)
-        self.retraction = RetractionService(self.store, self.provenance, self.events)
+        self.lineage = LineageTracker()
+        self.retraction = RetractionService(self.store, self.provenance, self.events, lineage=self.lineage)
         self.conflicts = ConflictManager(self.store, self.retraction, self.events, resolver=self.epistemic)
         self.conflict_detector = ConflictDetector(self.store, self.ontology, self.events)
         self.ingestion = IngestionPipeline(
@@ -64,13 +65,16 @@ class KnowledgeGraphKernel:
             entity_service=self.entities,
             ontology=self.ontology,
             namespaces=self.namespaces,
+            lineage=self.lineage,
         )
         self.retrieve = RetrievalEngine(self.store)
         self.hybrid_search = HybridSearchEngine(self.store, self.embeddings)
         self.path_finder = PathFinder(self.store, self.retrieve)
         self.formatter = SubgraphFormatter()
         self.document_pipeline = DocumentPipeline(self)
-        self.provenance.restore(self.events.all_events())
+        all_events = self.events.all_events()
+        self.provenance.restore(all_events)
+        self.lineage.restore(all_events)
         self._bind_atomic_mutations()
 
     def _bind_atomic_mutations(self) -> None:
@@ -95,6 +99,7 @@ class KnowledgeGraphKernel:
         participants = [
             (self.namespaces, ("_namespaces",)),
             (self.provenance, ("_events",)),
+            (self.lineage, ("_parents", "_children", "_flags")),
             (self.entities, ("_aliases",)),
             (self.conflicts, ("_conflicts",)),
         ]
@@ -413,7 +418,7 @@ class KnowledgeGraphKernel:
 
         self.store = target_store
         self.retrieve = RetrievalEngine(self.store)
-        self.retraction = RetractionService(self.store, self.provenance, self.events)
+        self.retraction = RetractionService(self.store, self.provenance, self.events, lineage=self.lineage)
         self.consolidation = ConsolidationService(self.store, self.events)
         self.entities = EntityService(self.store, self.consolidation, self.events)
         self.conflicts = ConflictManager(self.store, self.retraction, self.events, resolver=self.epistemic)
@@ -425,6 +430,7 @@ class KnowledgeGraphKernel:
             entity_service=self.entities,
             ontology=self.ontology,
             namespaces=self.namespaces,
+            lineage=self.lineage,
         )
         self.hybrid_search = HybridSearchEngine(self.store, self.embeddings)
         self.path_finder = PathFinder(self.store, self.retrieve)

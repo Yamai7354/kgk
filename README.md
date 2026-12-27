@@ -32,6 +32,7 @@ KGK is an event-sourced, bi-temporal, namespace-partitioned Knowledge Graph Kern
 9. **Domain Client Layer**: High-level character canon clients (e.g. `MinaCanonClient`) demonstrate application-specific authority tiers.
 10. **Durable Namespace Capabilities**: Registered namespace hierarchies survive restart, constrain reads and writes, and support deliberate parent inheritance without exposing sibling knowledge. Child namespaces may reference parent entities (e.g. a character's `char:ruoxi` referring to people and places in `world:apartment`).
 11. **Character-Runtime Composition**: `KnowledgeGraphKernel.character_runtime(...)` is the lean composition CRS runs: SQLite event log as authority, Neo4j + Qdrant projections, enforced source tags (`seed`, `scene`, `narrator`, `phone`), and no automatic conflict resolution, consolidation or confidence decay.
+12. **Event-Sourced Statement Lineage & Opt-In Cascade Invalidation**: `StatementCreate.derived_from` records derivation links internally via `EventType.LINEAGE_LINK` (zero synthetic `derived_from` edges in the semantic graph). `retract()` / `supersede()` support `cascade="none"` (default), `cascade="flag"` (`premise_invalidated` / `partial_premise_invalidated`), and `cascade="retract"` (soft-retract single/all-invalidated dependents within the same namespace). Cross-namespace dependents are skipped and reported in `boundary_skipped`.
 
 ---
 
@@ -53,6 +54,17 @@ KGK is an event-sourced, bi-temporal, namespace-partitioned Knowledge Graph Kern
 (Append-Only (Adjacency &   (Perspectives  (as_of vs    (SQLite /
  Ledger)      Traversal)     & Conflicts)   as_known_at) In-Memory /
                                                             Neo4j+Qdrant)
+```
+
+```mermaid
+flowchart LR
+    Ingest["StatementCreate (derived_from)"] --> Events["EventStore (LINEAGE_LINK)"]
+    Events --> Lineage["LineageTracker (internal index)"]
+    Retract["retract / supersede (cascade mode)"] -->|"none"| Single["Target statement only"]
+    Retract -->|"flag"| Flag["PREMISE_INVALIDATED (same namespace)"]
+    Retract -->|"retract"| Soft["Soft-retract all-invalid / flag partial"]
+    Lineage --> Retract
+    Retract -.->|"cross-namespace"| Skip["boundary_skipped (caller decides)"]
 ```
 
 ---
